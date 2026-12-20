@@ -103,3 +103,21 @@ def test_regime_off_does_not_need_regime_data():
                               universe=[u[0] for u in __import__("config").UNIVERSE])
     bt = engine.backtest(px, p)
     assert bt["result"].index.min() < pd.Timestamp("2023-06-01")
+
+
+def test_stress_entry_arithmetic_and_only_new_buys_change():
+    """Prior close 100, first-day high 110, month close 105 (+5%). Bought at the high, the return is 105/110 - 1."""
+    import types
+    sig, M1, M2 = pd.Timestamp("2021-01-31"), pd.Timestamp("2021-02-28"), pd.Timestamp("2021-03-31")
+    res = pd.DataFrame({"gross": [0.05, 0.05], "net": [0.05, 0.05], "cost": [0.0, 0.0],
+                        "signal_date": [sig, M1]}, index=[M1, M2])
+    w = pd.DataFrame({"AAA": [1.0, 1.0], "LIQUIDBEES": [0.0, 0.0]}, index=[M1, M2])
+    ar = pd.DataFrame({"AAA": [0.05, 0.05]}, index=[M1, M2])
+    monthly = pd.DataFrame({"AAA": [100.0, 105.0, 105.0]}, index=[sig, M1, M2])
+    bt = {"result": res, "weights": w, "asset_returns": ar, "monthly": monthly,
+          "params": types.SimpleNamespace(cash_symbol="LIQUIDBEES")}
+    highs = pd.DataFrame({"AAA": [110.0, 110.0]}, index=[pd.Timestamp("2021-02-01"), pd.Timestamp("2021-03-01")])
+    out = engine.stress_entry(bt, highs)
+    assert np.isclose(out["net"].loc[M1], 105 / 110 - 1)        # the new purchase in Feb is re-priced
+    assert np.isclose(out["net"].loc[M2], 0.05)                 # March: held, not a new purchase, unchanged
+    assert len(out["entries"]) == 1 and out["missing"] == 0

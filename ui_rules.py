@@ -35,6 +35,8 @@ SECTIONS = [
     ]),
     ("7", "Costs & execution", [
         "Monthly rebalance to target weights. Cost = turnover × bps (default 10 bps per unit of turnover).",
+        "Stress test (Backtest page, Yahoo data only): each new purchase is re-priced at the first-day high of "
+        "its entry month, instead of the prior month-end close.",
         "Not modelled: taxes, brokerage plans, bid-ask spread on thin ETFs, slippage beyond the bps input.",
         "Execution is manual. The app produces order sheets; it never places trades.",
     ]),

@@ -54,17 +54,24 @@ def _yahoo_map(symbols: list[str], regime_ticker: str) -> dict:
 
 
 @st.cache_data(ttl=3600, show_spinner="Downloading prices from Yahoo Finance…")
-def _download(symbol_map: tuple, start: str, end: str) -> pd.DataFrame:
+def _download(symbol_map: tuple, start: str, end: str, field: str = "Close") -> pd.DataFrame:
     import yfinance as yf
     mapping = dict(symbol_map)
     tickers = list(mapping.values())
     end_excl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
     raw = yf.download(tickers, start=start, end=end_excl, auto_adjust=True, progress=False, group_by="column")
-    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]].rename(columns={"Close": tickers[0]})
+    close = raw[field] if isinstance(raw.columns, pd.MultiIndex) else raw[[field]].rename(columns={field: tickers[0]})
     inv = {v: k for k, v in mapping.items()}
     close = close.rename(columns=inv)
     close.index = pd.to_datetime(close.index).tz_localize(None)
     return close.sort_index()
+
+
+def load_highs(c: dict) -> pd.DataFrame:
+    """Daily high prices for the universe (Yahoo only). Used by the entry stress test."""
+    mapping = _yahoo_map(list(c["universe"]), c["regime_ticker"])
+    highs = _download(tuple(sorted(mapping.items())), c["start"].isoformat(), c["end"].isoformat(), "High")
+    return highs
 
 
 def load_prices(c: dict) -> tuple[pd.DataFrame, str]:
@@ -113,13 +120,26 @@ def run_strategy(c: dict) -> dict:
         raise ValueError("No Nifty 500 data (index or MONIFTY500 proxy). Paste a working Yahoo ticker in "
                          "Strategy settings, or upload a CSV with a NIFTY500 column.")
     params = params_from(c)
-    bt = _trim_backtest(engine.backtest(prices, params), c["start"])
+    bt_full = engine.backtest(prices, params)
+    stress, stress_note = None, ""
+    if c["source"] == "Yahoo Finance (live)":
+        try:
+            highs = load_highs(warm)
+            stress = engine.stress_entry(bt_full, highs)
+            stress["net"] = stress["net"][stress["net"].index >= pd.Timestamp(c["start"])]
+            stress["entries"] = stress["entries"][stress["entries"]["Month"] >= pd.Timestamp(c["start"])]
+        except Exception as exc:                       # stress test is optional; never block the backtest
+            stress_note = f"Stress test unavailable: {exc}"
+    else:
+        stress_note = "Stress test needs Yahoo Finance data (daily highs)."
+    bt = _trim_backtest(bt_full, c["start"])
     ls = engine.live_signal(prices, params)
     bt_nr = _trim_backtest(engine.backtest(prices, engine.StrategyParams(**{**params.as_dict(), "use_regime": False})),
                            c["start"])
     if bt["result"].empty:
         raise ValueError("No monthly decisions fall inside this period. Choose a later start date or a longer period.")
-    return {"prices": prices, "note": note, "params": params, "bt": bt, "bt_nr": bt_nr, "ls": ls}
+    return {"prices": prices, "note": note, "params": params, "bt": bt, "bt_nr": bt_nr, "ls": ls,
+            "stress": stress, "stress_note": stress_note}
 
 
 def _trim_backtest(bt: dict, start: dt.date) -> dict:

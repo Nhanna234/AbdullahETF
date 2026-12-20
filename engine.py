@@ -321,3 +321,47 @@ def yearly_returns(net: pd.Series, bench: pd.Series, label: str = "Nifty 50") ->
     out["Excess (pp)"] = (out["Strategy"] - out[label]) * 100
     out["Beat benchmark"] = np.where(out["Excess (pp)"] > 0, "Yes", "No")
     return out
+
+
+# --------------------------------------------------------------------------- stress test
+def stress_entry(bt: dict, highs: pd.DataFrame) -> dict:
+    """Entry stress test: a newly bought position is filled at the first trading day's HIGH of the month,
+    not at the prior month-end close. Only the month of a new purchase changes; positions held from
+    earlier months are untouched. Costs are unchanged.
+
+    bt: output of backtest() on the full (untrimmed) price history.
+    highs: daily high prices (dates x symbols).
+    """
+    res, w, ar, monthly = bt["result"], bt["weights"], bt["asset_returns"], bt["monthly"]
+    cash = bt["params"].cash_symbol
+    gross = res["gross"].copy()
+    h = highs.copy()
+    h.index = pd.to_datetime(h.index)
+    prev = pd.Series(0.0, index=w.columns)
+    rows, missing = [], 0
+    for M in w.index:
+        wm = w.loc[M].reindex(w.columns).fillna(0.0)
+        sig = pd.Timestamp(res.loc[M, "signal_date"])
+        for a in w.columns:
+            if a == cash or wm[a] <= 1e-9 or prev[a] > 1e-9:
+                continue                                   # not a new purchase this month
+            r_base = float(ar.loc[M, a]) if a in ar.columns and pd.notna(ar.loc[M, a]) else 0.0
+            close_prev = monthly.loc[sig, a] if a in monthly.columns else np.nan
+            if a in h.columns:
+                days = h[a][(h.index.year == M.year) & (h.index.month == M.month)].dropna()
+            else:
+                days = pd.Series(dtype=float)
+            if days.empty or pd.isna(close_prev):
+                missing += 1
+                continue
+            high = float(days.iloc[0])
+            r_stress = (1 + r_base) * (float(close_prev) / high) - 1   # bought at high, sold at month-end close
+            impact = float(wm[a]) * (r_stress - r_base)
+            gross.loc[M] += impact
+            rows.append({"Month": M, "ETF": a, "Weight": float(wm[a]), "Prior close": float(close_prev),
+                         "First-day high": high, "Entry gap %": high / float(close_prev) - 1,
+                         "Impact on portfolio %": impact})
+        prev = wm
+    entries = pd.DataFrame(rows, columns=["Month", "ETF", "Weight", "Prior close", "First-day high",
+                                          "Entry gap %", "Impact on portfolio %"])
+    return {"net": gross - res["cost"], "entries": entries, "missing": missing}

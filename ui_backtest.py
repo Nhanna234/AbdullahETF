@@ -194,6 +194,41 @@ def render():
         with held_col:
             _held_panel(bt, _selected_month(ev, bt), c)
 
+        st.markdown("#### Stress test: new positions bought at the first-day high")
+        st.caption("Baseline fills each new position at the prior month-end close. The stress case fills it at the "
+                   "high of the first trading day of that month, the worst fill that day. Only months with a new "
+                   "purchase change; costs are unchanged.")
+        if R.get("stress") is None:
+            st.info(R.get("stress_note") or "Stress test not available for this run.")
+        else:
+            sn = R["stress"]["net"]
+            mb = an.compute_metrics(net, rf, nifty_s)
+            ms = an.compute_metrics(sn, rf, nifty_s)
+            sk = st.columns(4)
+            with sk[0]: kpi("Total return (stress)", f"{ms['Total return']*100:+.1f}%",
+                            f"Baseline {mb['Total return']*100:+.1f}% · change "
+                            f"{(ms['Total return']-mb['Total return'])*100:+.1f} pp",
+                            "pos" if ms["Total return"] > 0 else "neg")
+            with sk[1]: kpi("CAGR (stress)", pct(ms["CAGR"]),
+                            f"Baseline {pct(mb['CAGR'])} · change {(ms['CAGR']-mb['CAGR'])*100:+.2f} pp")
+            with sk[2]: kpi("Max drawdown (stress)", pct(ms["Max drawdown"]),
+                            f"Baseline {pct(mb['Max drawdown'])}")
+            with sk[3]: kpi("Sharpe (stress)", num(ms["Sharpe"]),
+                            f"Baseline {num(mb['Sharpe'])} · change {ms['Sharpe']-mb['Sharpe']:+.2f}")
+            ent = R["stress"]["entries"]
+            miss = R["stress"].get("missing", 0)
+            st.caption(f"{len(ent)} new purchases were re-priced. {miss} purchases had no high price and were kept "
+                       "at the close.")
+            if ent.empty:
+                st.info("No new purchases in this period.")
+            else:
+                ent = ent.copy()
+                ent["Month"] = ent["Month"].dt.strftime("%b-%Y")
+                st.dataframe(ent.style.format({"Weight": "{:.1%}", "Prior close": "{:,.2f}",
+                                               "First-day high": "{:,.2f}", "Entry gap %": "{:+.2%}",
+                                               "Impact on portfolio %": "{:+.3%}"}),
+                             hide_index=True, width="stretch")
+
     with t_year:
         yr = engine.yearly_returns(net, bench.iloc[:, 0], "Nifty 50")
         if "Nasdaq-100" in bench.columns:
