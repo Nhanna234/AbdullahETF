@@ -16,8 +16,8 @@ SECTIONS = [
         "A month's return runs from one month-end close to the next. No future prices are used for a decision.",
     ]),
     ("3", "Momentum score", [
-        "R3M, R6M, R12M = price return over the last 3, 6 and 12 completed months.",
-        "Score = w₃ × R3M + w₆ × R6M + w₁₂ × R12M. Default weights 40% / 35% / 25%. Weights are normalised to 100%.",
+        "R3M, R6M, R12M = price return over the last 3, 6 and 12 completed months. The 6M return is not used in the score.",
+        "Score = w₃ × R3M + w₁₂ × R12M. 6M weight is 0%. Default weights 40% / 25%, normalised to 61.5% / 38.5%.",
     ]),
     ("4", "Eligibility gate", [
         "An ETF qualifies only if its 12-month return is above the minimum (default 0%; not yet confirmed).",

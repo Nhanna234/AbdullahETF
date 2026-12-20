@@ -122,3 +122,13 @@ def test_semiannual_trades_only_after_june_and_december_close():
         held = held[held > 1e-9]
         if m.month in (1, 7) and len(held) == 3:
             assert np.allclose(held.values, 1 / 3), f"not equal weight in {m:%b %Y}"
+
+
+def test_zero_6m_weight_scores_only_3m_and_12m():
+    """With the 6M weight at zero, the score is the normalised 3M and 12M blend only."""
+    px = _prices(seed=2)
+    p = engine.StrategyParams(w3=40, w6=0, w12=25, universe=[u[0] for u in __import__("config").UNIVERSE])
+    mom = engine.momentum_table(px.resample("ME").last(), p)
+    r3, r12, score = mom["r3"], mom["r12"], mom["score"]
+    expected = (40 / 65) * r3 + (25 / 65) * r12
+    assert np.allclose(score.values, expected.values, equal_nan=True)

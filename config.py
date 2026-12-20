@@ -35,7 +35,7 @@ BENCHMARKS = {"Nifty 50 (NIFTYBEES)": "NIFTYBEES", "Nasdaq-100 (MON100)": "MON10
 # Default strategy parameters (user-confirmed where noted)
 DEFAULTS = {
     "w3": 0.40,            # confirmed
-    "w6": 0.35,            # confirmed
+    "w6": 0.0,             # 6M removed from the score (was 35%); set back to restore
     "w12": 0.25,           # confirmed
     "min_ret_12m": 0.00,  # PROPOSED default; user has not confirmed the threshold
     "top_n": 3,            # confirmed (equal weight top 3)
