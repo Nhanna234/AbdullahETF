@@ -17,7 +17,7 @@ DEFAULT_CFG = {
     "start": dt.date.fromisoformat(DEFAULTS["start"]),
     "end": dt.date.today(),
     "universe": [u[0] for u in UNIVERSE],
-    "w3": 40, "w6": 0, "w12": 25,
+    "w3": 40, "w6": 35, "w12": 25,
     "min12": 0.0,
     "top_n": DEFAULTS["top_n"],
     "use_regime": False,

@@ -92,9 +92,7 @@ def momentum_table(monthly: pd.DataFrame, params: StrategyParams) -> dict[str, p
     assets = [c for c in params.universe if c in monthly.columns and c != params.cash_symbol]
     m = monthly[assets]
     r3, r6, r12 = (m / m.shift(k) - 1 for k in (3, 6, 12))
-    score = w3 * r3 + w12 * r12
-    if w6 > 0:                       # 6M term is skipped entirely when its weight is zero
-        score = score + w6 * r6
+    score = w3 * r3 + w6 * r6 + w12 * r12
     eligible = (r12 > params.min_ret_12m) & score.notna()
     return {"r3": r3, "r6": r6, "r12": r12, "score": score, "eligible": eligible}
 
