@@ -34,7 +34,9 @@ SECTIONS = [
         "Any unfilled slot, when fewer than 3 qualify, is parked in LiquidBEES.",
     ]),
     ("7", "Costs & execution", [
-        "Monthly rebalance to target weights. Cost = turnover × bps (default 10 bps per unit of turnover).",
+        "Default: semi-annual. Positions are selected and reset to equal weight (1/N) at the June and December close, "
+        "then held with no trades; weights drift with prices in between. Monthly is an option in Strategy settings. "
+        "Cost = turnover × bps (default 10 bps per unit of turnover).",
         "Not modelled: taxes, brokerage plans, bid-ask spread on thin ETFs, slippage beyond the bps input.",
         "Execution is manual. The app produces order sheets; it never places trades.",
     ]),

@@ -43,6 +43,14 @@ def render():
         c["min12"] = g1.number_input("Minimum 12M return to qualify (%)", -50.0, 100.0, float(c["min12"]), 1.0,
                                      help="Proposed default 0%. Not yet confirmed.")
         c["top_n"] = g2.slider("Positions (equal weight)", 1, 5, int(c["top_n"]))
+        c["rebalance"] = st.radio(
+            "Rebalance schedule", ["semiannual", "monthly"],
+            index=0 if c.get("rebalance", "semiannual") == "semiannual" else 1,
+            format_func=lambda v: {"semiannual": "Semi-annual: reset to equal weight at June and December close, "
+                                                  "hold in between",
+                                   "monthly": "Monthly: re-select and equal-weight every month"}[v],
+            help="Semi-annual is the default. Positions are chosen and equalised only at the June and "
+                 "December close; in between, no trades and weights drift with prices.")
 
     with right:
         st.markdown("#### Universe")

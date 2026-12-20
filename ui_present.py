@@ -102,6 +102,9 @@ def render():
         st.info(R["note"])
     ls, h, parked = R["ls"], R["holdings"], R["parked"]
 
+    if c.get("rebalance") == "semiannual" and not ls.get("rebalance_due", True):
+        st.info("Semi-annual rebalance: positions are held until the June or December close. "
+                "No trades are due this month.")
     if ls["partial_month"]:
         st.info("This month is still open. Holdings use the last completed month-end close, "
                 "so the next rebalance decision is taken at this month's close.")
