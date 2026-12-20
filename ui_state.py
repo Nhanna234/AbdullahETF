@@ -24,6 +24,7 @@ DEFAULT_CFG = {
     "regime_ticker": REGIME_INDEX["yahoo"],
     "ema": DEFAULTS["ema_span"],
     "cost": DEFAULTS["cost_bps"],
+    "slippage": 0.5,
     "rf": DEFAULTS["risk_free_annual"] * 100,
     "log_scale": False,
     "capital": 1_000_000,
@@ -40,7 +41,8 @@ def cfg() -> dict:
 def params_from(c: dict) -> engine.StrategyParams:
     return engine.StrategyParams(
         w3=c["w3"], w6=c["w6"], w12=c["w12"], min_ret_12m=c["min12"] / 100, top_n=c["top_n"],
-        ema_span=c["ema"], cost_bps=c["cost"], use_regime=c["use_regime"], universe=list(c["universe"]),
+        ema_span=c["ema"], cost_bps=c["cost"], slippage_pct=float(c.get("slippage", 0.0)),
+        use_regime=c["use_regime"], universe=list(c["universe"]),
     )
 
 
@@ -125,11 +127,15 @@ def run_strategy(c: dict) -> dict:
     if c["source"] == "Yahoo Finance (live)":
         try:
             highs = load_highs(warm)
-            stress = engine.stress_entry(bt_full, highs)
-            stress["net"] = stress["net"][stress["net"].index >= pd.Timestamp(c["start"])]
-            stress["entries"] = stress["entries"][stress["entries"]["Month"] >= pd.Timestamp(c["start"])]
+            start_ts = pd.Timestamp(c["start"])
+            stress = {}
+            for name, fill in (("close", prices), ("high", highs)):
+                out = engine.stress_entry(bt_full, fill)
+                out["net"] = out["net"][out["net"].index >= start_ts]
+                out["entries"] = out["entries"][out["entries"]["Month"] >= start_ts]
+                stress[name] = out
         except Exception as exc:                       # stress test is optional; never block the backtest
-            stress_note = f"Stress test unavailable: {exc}"
+            stress, stress_note = None, f"Stress test unavailable: {exc}"
     else:
         stress_note = "Stress test needs Yahoo Finance data (daily highs)."
     bt = _trim_backtest(bt_full, c["start"])
@@ -152,7 +158,7 @@ def _trim_backtest(bt: dict, start: dt.date) -> dict:
 
 def _settings_key(c: dict) -> str:
     keys = ["source", "start", "end", "universe", "w3", "w6", "w12", "min12", "top_n", "use_regime",
-            "regime_ticker", "ema", "cost"]
+            "regime_ticker", "ema", "cost", "slippage"]
     return json.dumps({k: (str(c[k]) if isinstance(c[k], (dt.date,)) else c[k]) for k in keys}, sort_keys=True, default=str)
 
 

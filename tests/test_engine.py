@@ -121,3 +121,13 @@ def test_stress_entry_arithmetic_and_only_new_buys_change():
     assert np.isclose(out["net"].loc[M1], 105 / 110 - 1)        # the new purchase in Feb is re-priced
     assert np.isclose(out["net"].loc[M2], 0.05)                 # March: held, not a new purchase, unchanged
     assert len(out["entries"]) == 1 and out["missing"] == 0
+
+
+def test_slippage_lowers_every_month_with_trades():
+    px = _prices(seed=4)
+    base = engine.StrategyParams(use_regime=False, universe=[u[0] for u in __import__("config").UNIVERSE])
+    a = engine.backtest(px, base)["result"]["net"]
+    b = engine.backtest(px, engine.StrategyParams(**{**base.as_dict(), "slippage_pct": 0.5}))["result"]["net"]
+    assert (a.index == b.index).all()
+    assert (b <= a + 1e-12).all()
+    assert (a - b).max() > 0

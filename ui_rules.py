@@ -34,9 +34,10 @@ SECTIONS = [
         "Any unfilled slot, when fewer than 3 qualify, is parked in LiquidBEES.",
     ]),
     ("7", "Costs & execution", [
-        "Monthly rebalance to target weights. Cost = turnover × bps (default 10 bps per unit of turnover).",
-        "Stress test (Backtest page, Yahoo data only): each new purchase is re-priced at the first-day high of "
-        "its entry month, instead of the prior month-end close.",
+        "Monthly rebalance to target weights. Cost = turnover × (bps + slippage). Defaults: 10 bps and 0.5% slippage, "
+        "applied to every buy and sell.",
+        "Entry stress test (Backtest page, Yahoo data only): each new purchase is re-priced at the first-day close "
+        "or first-day high of its entry month, instead of the prior month-end close.",
         "Not modelled: taxes, brokerage plans, bid-ask spread on thin ETFs, slippage beyond the bps input.",
         "Execution is manual. The app produces order sheets; it never places trades.",
     ]),

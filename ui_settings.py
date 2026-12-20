@@ -61,6 +61,8 @@ def render():
         st.markdown("#### Costs, risk & capital")
         k1, k2 = st.columns(2)
         c["cost"] = k1.number_input("Cost per unit turnover (bps)", 0.0, 100.0, float(c["cost"]), 1.0)
+        c["slippage"] = k1.number_input("Slippage per unit turnover (%)", 0.0, 5.0, float(c.get("slippage", 0.5)), 0.1,
+                                        help="Extra cost on every buy and sell, on top of the bps cost. 0.5 = 0.5%.")
         c["rf"] = k2.number_input("Risk-free rate (annual %)", 0.0, 15.0, float(c["rf"]), 0.25)
         c["capital"] = st.number_input("Capital for order sizing (₹)", 10_000, 100_000_000, int(c["capital"]), 10_000)
         c["log_scale"] = st.toggle("Log scale on equity curve", value=bool(c["log_scale"]))

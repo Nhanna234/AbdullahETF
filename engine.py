@@ -22,6 +22,7 @@ class StrategyParams:
     top_n: int = DEFAULTS["top_n"]
     ema_span: int = DEFAULTS["ema_span"]
     cost_bps: float = DEFAULTS["cost_bps"]
+    slippage_pct: float = 0.0        # extra cost per unit of turnover, in percent (0.5 = 0.5%)
     cash_rate_annual: float = DEFAULTS["cash_rate_annual"]
     cash_symbol: str = CASH_SYMBOL
     regime_symbol: str = "NIFTY500"
@@ -153,7 +154,7 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
         asset_ret = rets.loc[nxt, assets].fillna(0.0)
         gross = float((w[assets] * asset_ret).sum() + w[cash] * cash_ret.loc[nxt])
         turnover = float((w - prev_w.reindex(w.index).fillna(0.0)).abs().sum())
-        cost = turnover * params.cost_bps / 10_000
+        cost = turnover * (params.cost_bps / 10_000 + params.slippage_pct / 100)
         net = gross - cost
         nav *= (1 + net)
         navs.append((nxt, nav))
@@ -324,18 +325,19 @@ def yearly_returns(net: pd.Series, bench: pd.Series, label: str = "Nifty 50") ->
 
 
 # --------------------------------------------------------------------------- stress test
-def stress_entry(bt: dict, highs: pd.DataFrame) -> dict:
-    """Entry stress test: a newly bought position is filled at the first trading day's HIGH of the month,
-    not at the prior month-end close. Only the month of a new purchase changes; positions held from
-    earlier months are untouched. Costs are unchanged.
+def stress_entry(bt: dict, fill_prices: pd.DataFrame) -> dict:
+    """Entry stress test: a newly bought position is filled at the first trading day's price of the month
+    (pass daily HIGHs for the worst fill, or daily CLOSEs for the first-day close) instead of the prior
+    month-end close. Only the month of a new purchase changes; positions held from earlier months are
+    untouched. Costs are unchanged.
 
     bt: output of backtest() on the full (untrimmed) price history.
-    highs: daily high prices (dates x symbols).
+    fill_prices: daily prices (dates x symbols) used for the first-trading-day fill.
     """
     res, w, ar, monthly = bt["result"], bt["weights"], bt["asset_returns"], bt["monthly"]
     cash = bt["params"].cash_symbol
     gross = res["gross"].copy()
-    h = highs.copy()
+    h = fill_prices.copy()
     h.index = pd.to_datetime(h.index)
     prev = pd.Series(0.0, index=w.columns)
     rows, missing = [], 0
@@ -354,14 +356,14 @@ def stress_entry(bt: dict, highs: pd.DataFrame) -> dict:
             if days.empty or pd.isna(close_prev):
                 missing += 1
                 continue
-            high = float(days.iloc[0])
-            r_stress = (1 + r_base) * (float(close_prev) / high) - 1   # bought at high, sold at month-end close
+            fill = float(days.iloc[0])
+            r_stress = (1 + r_base) * (float(close_prev) / fill) - 1   # bought at the fill, sold at month-end close
             impact = float(wm[a]) * (r_stress - r_base)
             gross.loc[M] += impact
             rows.append({"Month": M, "ETF": a, "Weight": float(wm[a]), "Prior close": float(close_prev),
-                         "First-day high": high, "Entry gap %": high / float(close_prev) - 1,
+                         "First-day fill": fill, "Entry gap %": fill / float(close_prev) - 1,
                          "Impact on portfolio %": impact})
         prev = wm
-    entries = pd.DataFrame(rows, columns=["Month", "ETF", "Weight", "Prior close", "First-day high",
+    entries = pd.DataFrame(rows, columns=["Month", "ETF", "Weight", "Prior close", "First-day fill",
                                           "Entry gap %", "Impact on portfolio %"])
     return {"net": gross - res["cost"], "entries": entries, "missing": missing}
