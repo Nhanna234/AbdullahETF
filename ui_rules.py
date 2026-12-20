@@ -27,6 +27,7 @@ SECTIONS = [
     ("5", "Regime filter", [
         "Regime is ON when the Nifty 500 month-end close is above its 10-month EMA.",
         "Regime OFF: no fresh buys. The whole portfolio moves to LiquidBEES.",
+        "App default: filter OFF (pure momentum). Turn it on in Strategy settings; it needs Nifty 500 data.",
     ]),
     ("6", "Portfolio construction", [
         "Hold the top 3 qualifying ETFs at equal weight (one-third each).",

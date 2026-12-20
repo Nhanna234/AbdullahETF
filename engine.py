@@ -145,7 +145,8 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
     navs = []
     dates = monthly.index
     for i, t in enumerate(dates[:-1]):                 # last month has no forward return
-        if mom["score"].loc[t].notna().sum() == 0 or pd.isna(regime.loc[t, "index"]):
+        no_regime_data = params.use_regime and pd.isna(regime.loc[t, "index"])
+        if mom["score"].loc[t].notna().sum() == 0 or no_regime_data:
             continue                                  # warm-up: no ETF has 12M history yet
         w = target_weights(t, mom, regime, params, assets)
         nxt = dates[i + 1]

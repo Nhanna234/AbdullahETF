@@ -132,7 +132,7 @@ def render():
                 f"{c['end']:%d %b %Y} &nbsp;·&nbsp; <b>Results</b> {first_dec:%b %Y} → {last_dec:%b %Y} "
                 f"&nbsp;·&nbsp; {len(res)} monthly decisions &nbsp;·&nbsp; "
                 f"data to {prices.index.max():%d %b %Y}</div>", unsafe_allow_html=True)
-    if (first_dec - pd.Timestamp(c["start"])).days > 45:
+    if c["use_regime"] and (first_dec - pd.Timestamp(c["start"])).days > 45:
         reg_name = REGIME_INDEX["name"]
         reg_first = prices[reg_name].first_valid_index() if reg_name in prices.columns else None
         reg_txt = f"{reg_first:%b %Y}" if reg_first is not None else "an unknown date"

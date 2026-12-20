@@ -20,7 +20,7 @@ DEFAULT_CFG = {
     "w3": 40, "w6": 35, "w12": 25,
     "min12": 0.0,
     "top_n": DEFAULTS["top_n"],
-    "use_regime": True,
+    "use_regime": False,
     "regime_ticker": REGIME_INDEX["yahoo"],
     "ema": DEFAULTS["ema_span"],
     "cost": DEFAULTS["cost_bps"],
@@ -108,7 +108,8 @@ def run_strategy(c: dict) -> dict:
     # Momentum needs 12 months of prior prices, so load 14 extra months and show results from the start date.
     warm = {**c, "start": (pd.Timestamp(c["start"]) - pd.DateOffset(months=14)).date()}
     prices, note = load_prices(warm)
-    if REGIME_INDEX["name"] not in prices.columns or prices[REGIME_INDEX["name"]].notna().sum() == 0:
+    if c["use_regime"] and (REGIME_INDEX["name"] not in prices.columns
+                            or prices[REGIME_INDEX["name"]].notna().sum() == 0):
         raise ValueError("No Nifty 500 data (index or MONIFTY500 proxy). Paste a working Yahoo ticker in "
                          "Strategy settings, or upload a CSV with a NIFTY500 column.")
     params = params_from(c)

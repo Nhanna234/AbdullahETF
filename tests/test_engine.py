@@ -92,3 +92,14 @@ def test_rebalance_orders_whole_units():
     orders = engine.rebalance_orders(w, 100_000, px, {})
     row = orders.set_index("Symbol").loc["NIFTYBEES"]
     assert row["Target qty"] == 166 and row["Action"] == "BUY"
+
+
+def test_regime_off_does_not_need_regime_data():
+    """With the regime filter off, months without Nifty 500 data must still be backtested."""
+    px = _prices(seed=3)
+    px.loc[px.index < "2023-12-01", "NIFTY500"] = np.nan
+    p = engine.StrategyParams(w3=0.4, w6=0.35, w12=0.25, min_ret_12m=0.0, top_n=3, ema_span=10,
+                              cost_bps=10, cash_rate_annual=0.065, use_regime=False,
+                              universe=[u[0] for u in __import__("config").UNIVERSE])
+    bt = engine.backtest(px, p)
+    assert bt["result"].index.min() < pd.Timestamp("2023-06-01")
