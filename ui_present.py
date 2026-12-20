@@ -53,6 +53,20 @@ def _compute(c: dict, first_month: dt.date) -> dict:
             "first_month": first, "prices": prices}
 
 
+def _score_shade(col: pd.Series) -> list[str]:
+    """Light-to-green shading for the Score column. Pure pandas, so no matplotlib is needed."""
+    vals = pd.to_numeric(col, errors="coerce")
+    lo, hi = vals.min(), vals.max()
+    out = []
+    for v in vals:
+        if pd.isna(v) or not np.isfinite(hi - lo) or hi == lo:
+            out.append("")
+        else:
+            t = (v - lo) / (hi - lo)
+            out.append(f"background-color: rgba(31,122,77,{0.08 + 0.32 * t:.2f})")
+    return out
+
+
 def render():
     c = cfg()
     ls_preview = None
@@ -131,7 +145,7 @@ def render():
     tbl["Eligible"] = tbl["Eligible"].map({True: "✅", False: "—"})
     tbl.index.name = "ETF"
     st.dataframe(tbl.style.format({"R3M": "{:.1%}", "R6M": "{:.1%}", "R12M": "{:.1%}", "Score": "{:.3f}",
-                                   "Target weight": "{:.1%}"}).background_gradient(subset=["Score"], cmap="YlGn"),
+                                   "Target weight": "{:.1%}"}).apply(_score_shade, subset=["Score"]),
                  width="stretch", height=420)
 
     st.markdown("#### Pending orders (manual execution)")

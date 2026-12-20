@@ -48,6 +48,8 @@ def render():
         if submitted:
             c["start"], c["end"] = new_start, new_end
 
+    st.caption("Reminder: after you change a date, press **Run backtest**. The charts and tables below only change "
+               "when you run it. Check the Showing line matches the period you want.")
     if c["start"] >= c["end"]:
         st.error("End date must be after start date.")
         return
