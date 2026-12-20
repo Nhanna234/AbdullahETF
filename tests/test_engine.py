@@ -103,22 +103,3 @@ def test_regime_off_does_not_need_regime_data():
                               universe=[u[0] for u in __import__("config").UNIVERSE])
     bt = engine.backtest(px, p)
     assert bt["result"].index.min() < pd.Timestamp("2023-06-01")
-
-
-def test_semiannual_trades_only_after_june_and_december_close():
-    """Decisions are taken at the June and December close, so trades appear in July and January rows only."""
-    px = _prices(seed=5)
-    p = engine.StrategyParams(w3=0.4, w6=0.35, w12=0.25, min_ret_12m=0.0, top_n=3, ema_span=10,
-                              cost_bps=10, cash_rate_annual=0.065, use_regime=False, rebalance="semiannual",
-                              universe=[u[0] for u in __import__("config").UNIVERSE])
-    bt = engine.backtest(px, p)
-    res, w = bt["result"], bt["weights"]
-    first = res.index[0]
-    trade_months = res.index[(res["turnover"] > 1e-9) & (res.index != first)]
-    assert len(trade_months) > 0
-    assert set(trade_months.month) <= {1, 7}, f"trades outside Jan/Jul rows: {sorted(set(trade_months.month))}"
-    for m in w.index:
-        held = w.loc[m].drop(p.cash_symbol)
-        held = held[held > 1e-9]
-        if m.month in (1, 7) and len(held) == 3:
-            assert np.allclose(held.values, 1 / 3), f"not equal weight in {m:%b %Y}"

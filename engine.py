@@ -27,7 +27,6 @@ class StrategyParams:
     regime_symbol: str = "NIFTY500"
     universe: list = field(default_factory=lambda: [u[0] for u in UNIVERSE])
     use_regime: bool = True          # False = pure momentum, used for the regime comparison
-    rebalance: str = "monthly"       # "monthly" or "semiannual" (reset to equal weight at June and December close)
 
     def normalised_weights(self) -> tuple[float, float, float]:
         s = self.w3 + self.w6 + self.w12
@@ -142,8 +141,6 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
 
     rows, weights_rows = [], []
     prev_w = pd.Series(0.0, index=assets + [cash])
-    semi = params.rebalance == "semiannual"
-    held = None                                   # drifted holdings carried between rebalances
     nav = 1.0
     navs = []
     dates = monthly.index
@@ -151,13 +148,11 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
         no_regime_data = params.use_regime and pd.isna(regime.loc[t, "index"])
         if mom["score"].loc[t].notna().sum() == 0 or no_regime_data:
             continue                                  # warm-up: no ETF has 12M history yet
-        reb = (not semi) or held is None or t.month in (6, 12)
-        w = target_weights(t, mom, regime, params, assets) if reb else held.copy()
+        w = target_weights(t, mom, regime, params, assets)
         nxt = dates[i + 1]
         asset_ret = rets.loc[nxt, assets].fillna(0.0)
         gross = float((w[assets] * asset_ret).sum() + w[cash] * cash_ret.loc[nxt])
-        base = held if (semi and held is not None) else prev_w
-        turnover = float((w - base.reindex(w.index).fillna(0.0)).abs().sum())
+        turnover = float((w - prev_w.reindex(w.index).fillna(0.0)).abs().sum())
         cost = turnover * params.cost_bps / 10_000
         net = gross - cost
         nav *= (1 + net)
@@ -167,9 +162,6 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
                      "n_holdings": int((w.drop(cash) > 0).sum()),
                      "holdings": ", ".join(w.drop(cash)[w.drop(cash) > 0].index)})
         weights_rows.append(w.rename(nxt))
-        if semi:   # let positions drift with prices until the next rebalance
-            r_full = pd.Series({**asset_ret.to_dict(), cash: float(cash_ret.loc[nxt])}).reindex(w.index).fillna(0.0)
-            held = w * (1 + r_full) / (1 + gross)
         prev_w = w
 
     if not rows:
@@ -193,7 +185,6 @@ def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
     return {
         "monthly": monthly, "signals": mom, "regime": regime, "result": res,
         "weights": weights, "asset_returns": rets.reindex(res.index)[assets],
-        "held_end": held,
         "benchmarks": pd.DataFrame(bench), "params": params,
     }
 
@@ -211,11 +202,6 @@ def live_signal(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
     regime = regime_table(monthly, params)
     assets = list(mom["score"].columns)
     w = target_weights(t, mom, regime, params, assets)
-    rebalance_due = params.rebalance != "semiannual" or t.month in (6, 12)
-    if not rebalance_due:
-        bt_now = backtest(prices_daily, params)
-        if bt_now.get("held_end") is not None:
-            w = bt_now["held_end"].reindex(w.index).fillna(0.0)
     table = pd.DataFrame({
         "R3M": mom["r3"].loc[t], "R6M": mom["r6"].loc[t], "R12M": mom["r12"].loc[t],
         "Score": mom["score"].loc[t], "Eligible": mom["eligible"].loc[t],
@@ -225,7 +211,7 @@ def live_signal(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
         "as_of": last_date, "month_end_used": t, "partial_month": partial,
         "regime_on": bool(regime.loc[t, "regime_on"]),
         "index_close": float(regime.loc[t, "index"]), "index_ema": float(regime.loc[t, "ema"]),
-        "table": table, "weights": w, "rebalance_due": rebalance_due,
+        "table": table, "weights": w,
         "latest_prices": prices_daily.ffill().iloc[-1],
     }
 

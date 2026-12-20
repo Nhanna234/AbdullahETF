@@ -21,7 +21,6 @@ DEFAULT_CFG = {
     "min12": 0.0,
     "top_n": DEFAULTS["top_n"],
     "use_regime": False,
-    "rebalance": "semiannual",
     "regime_ticker": REGIME_INDEX["yahoo"],
     "ema": DEFAULTS["ema_span"],
     "cost": DEFAULTS["cost_bps"],
@@ -41,8 +40,7 @@ def cfg() -> dict:
 def params_from(c: dict) -> engine.StrategyParams:
     return engine.StrategyParams(
         w3=c["w3"], w6=c["w6"], w12=c["w12"], min_ret_12m=c["min12"] / 100, top_n=c["top_n"],
-        ema_span=c["ema"], cost_bps=c["cost"], use_regime=c["use_regime"], rebalance=c.get("rebalance", "monthly"),
-        universe=list(c["universe"]),
+        ema_span=c["ema"], cost_bps=c["cost"], use_regime=c["use_regime"], universe=list(c["universe"]),
     )
 
 
@@ -133,7 +131,7 @@ def _trim_backtest(bt: dict, start: dt.date) -> dict:
 
 
 def _settings_key(c: dict) -> str:
-    keys = ["source", "start", "end", "universe", "w3", "w6", "w12", "min12", "top_n", "use_regime", "rebalance",
+    keys = ["source", "start", "end", "universe", "w3", "w6", "w12", "min12", "top_n", "use_regime",
             "regime_ticker", "ema", "cost"]
     return json.dumps({k: (str(c[k]) if isinstance(c[k], (dt.date,)) else c[k]) for k in keys}, sort_keys=True, default=str)
 
