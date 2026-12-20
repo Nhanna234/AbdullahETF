@@ -2,14 +2,66 @@
 import datetime as dt
 
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 import analytics as an
 import engine
-from config import CASH_SYMBOL
+from config import CASH_SYMBOL, REGIME_INDEX, UNIVERSE
 from ui_state import cfg, run_cached
 from ui_theme import header, kpi, num, pct
+
+
+def _selected_month(ev, bt):
+    """Month-end index of the clicked grid cell; the latest held month when nothing is clicked."""
+    try:
+        pts = ev["selection"]["points"]
+    except Exception:
+        pts = []
+    if not pts:
+        return bt["weights"].index.max()
+    x, y = pts[-1].get("x"), pts[-1].get("y")
+    if x not in an.MONTH_LABELS:            # YEAR or NIFTY 50 cell: keep the latest month
+        return bt["weights"].index.max()
+    year, month = int(str(y).rstrip("*")), an.MONTH_LABELS.index(x) + 1
+    for ts in bt["weights"].index:
+        if ts.year == year and ts.month == month:
+            return ts
+    return None
+
+
+def _held_panel(bt, month, c):
+    """What the portfolio held during one month: weights set at the prior close, and each ETF's return that month."""
+    if month is None:
+        st.info("No holdings for that month: it is before the results start or outside the data.")
+        return
+    w = bt["weights"].loc[month]
+    ar = bt["asset_returns"].loc[month]
+    rr = bt["result"].loc[month]
+    signal = pd.Timestamp(rr["signal_date"])
+    cat = {u[0]: u[3] for u in UNIVERSE}
+    held = w.drop(CASH_SYMBOL, errors="ignore")
+    held = held[held > 1e-9].sort_values(ascending=False)
+    cash_w = float(w.get(CASH_SYMBOL, 0.0))
+    st.markdown(f"#### Held through {month:%b-%y}")
+    st.caption(f"Positions were set at the {signal:%b-%y} close. Return = each ETF's return during {month:%b-%y}.")
+    st.markdown(f"**{len(held)} of {c['top_n']} slots** · {cash_w:.1%} in LiquidBEES · "
+                f"strategy return {float(rr['net']):+.2%}")
+    if held.empty:
+        st.info(f"100% LiquidBEES in {month:%b-%y}: regime was OFF or no ETF qualified.")
+        return
+    df = pd.DataFrame({
+        "ETF": held.index,
+        "Category": [cat.get(s, "") for s in held.index],
+        "Weight": held.values,
+        "Return in month": [float(ar.get(s, np.nan)) for s in held.index],
+    })
+    st.dataframe(df, hide_index=True, width="stretch",
+                 column_config={
+                     "Weight": st.column_config.ProgressColumn("Weight", format="percent", min_value=0, max_value=1),
+                     "Return in month": st.column_config.NumberColumn("Return in month", format="percent"),
+                 })
 
 
 def render():
@@ -69,33 +121,78 @@ def render():
 
     bt, bt_nr, prices = R["bt"], R["bt_nr"], R["prices"]
     res, net, bench = bt["result"], bt["result"]["net"], bt["benchmarks"]
+    gross = res["gross"]
     rf = c["rf"] / 100
-    m = an.compute_metrics(net, rf, bench.iloc[:, 0])
-    nifty = an.compute_metrics(bench.iloc[:, 0], rf)
-    st.markdown(f"<div class='card' style='padding:10px 16px'><b>Showing</b> {c['start']:%d %b %Y} → "
-                f"{c['end']:%d %b %Y} &nbsp;·&nbsp; {len(res)} monthly decisions &nbsp;·&nbsp; "
-                f"data to {prices.index.max():%d %b %Y}</div>", unsafe_allow_html=True)
+    nifty_s = bench.iloc[:, 0]
+    m = an.compute_metrics(net, rf, nifty_s)
+    nifty = an.compute_metrics(nifty_s, rf)
+    first_dec, last_dec = res.index.min(), res.index.max()
 
-    k = st.columns(6)
-    with k[0]: kpi("CAGR", pct(m["CAGR"]), f"Total {pct(m['Total return'], 0)}", "pos" if m["CAGR"] > 0 else "neg")
-    with k[1]: kpi("Nifty 50 CAGR", pct(nifty["CAGR"]), f"Strategy {(m['CAGR']-nifty['CAGR'])*100:+.1f} pp")
-    with k[2]: kpi("Sharpe", num(m["Sharpe"]), f"rf {c['rf']:.2f}%")
-    with k[3]: kpi("Max drawdown", pct(m["Max drawdown"]), "target ≥ −15%",
-                   "pos" if m["Max drawdown"] >= -0.15 else "neg")
-    with k[4]: kpi("Calmar", num(m["Calmar"]), "CAGR ÷ |max DD|")
-    with k[5]: kpi("Time in LiquidBEES", pct((res["n_holdings"] == 0).mean(), 0),
-                   f"{int((~res['regime_on']).sum())} regime-off months")
+    st.markdown(f"<div class='card' style='padding:10px 16px'><b>Requested</b> {c['start']:%d %b %Y} → "
+                f"{c['end']:%d %b %Y} &nbsp;·&nbsp; <b>Results</b> {first_dec:%b %Y} → {last_dec:%b %Y} "
+                f"&nbsp;·&nbsp; {len(res)} monthly decisions &nbsp;·&nbsp; "
+                f"data to {prices.index.max():%d %b %Y}</div>", unsafe_allow_html=True)
+    if (first_dec - pd.Timestamp(c["start"])).days > 45:
+        reg_name = REGIME_INDEX["name"]
+        reg_first = prices[reg_name].first_valid_index() if reg_name in prices.columns else None
+        reg_txt = f"{reg_first:%b %Y}" if reg_first is not None else "an unknown date"
+        st.warning(f"Results begin {first_dec:%b %Y}, not {c['start']:%b %Y}. The Nifty 500 regime series has no "
+                   f"data before {reg_txt}, so earlier months are "
+                   "skipped. Starting earlier will not change the results until that series has earlier history.")
+
+    trades_all = engine.trade_log(bt["weights"], bt["asset_returns"], CASH_SYMBOL)
+    n_trades = engine.trade_summary(trades_all).get("Trades", 0)
+
+    hl, hr = st.columns([2.2, 1])
+    with hl:
+        st.markdown("<div style='font-family:Fraunces,serif;font-size:1.6rem;font-weight:600;margin-top:6px'>"
+                    "Performance overview</div>"
+                    f"<div class='muted'>Strategy · {c['start']:%b %Y} to {last_dec:%b %Y} · benchmark Nifty 50</div>",
+                    unsafe_allow_html=True)
+    with hr:
+        tg, dl = st.columns([1.3, 1])
+        view = tg.segmented_control("View", ["Net", "Gross"], default="Net", key="pv_view",
+                                    label_visibility="collapsed") or "Net"
+        ser = net if view == "Net" else gross
+        dl.download_button("Export", pd.DataFrame({f"{view} return": ser}).to_csv().encode(),
+                           "monthly_returns.csv", "text/csv", width="stretch")
+
+    mv = an.compute_metrics(ser, rf, nifty_s)
+    k = st.columns(4)
+    with k[0]: kpi("Total return", f"{mv['Total return']*100:+.1f}%",
+                   "After trading costs" if view == "Net" else "Before trading costs",
+                   "pos" if mv["Total return"] > 0 else "neg")
+    with k[1]: kpi("CAGR", f"{mv['CAGR']*100:+.1f}%", "Annualized growth", "pos" if mv["CAGR"] > 0 else "neg")
+    with k[2]: kpi("Max drawdown", pct(mv["Max drawdown"]), "Peak-to-trough decline",
+                   "pos" if mv["Max drawdown"] >= -0.15 else "neg")
+    with k[3]: kpi("Trade entries", f"{n_trades}", "Over the selected period")
+    k2 = st.columns(4)
+    with k2[0]: kpi("Nifty 50 CAGR", pct(nifty["CAGR"]), f"Strategy {(m['CAGR']-nifty['CAGR'])*100:+.1f} pp")
+    with k2[1]: kpi("Sharpe (net)", num(m["Sharpe"]), f"rf {c['rf']:.2f}%")
+    with k2[2]: kpi("Calmar (net)", num(m["Calmar"]), "CAGR ÷ |max DD|")
+    with k2[3]: kpi("Time in LiquidBEES", pct((res["n_holdings"] == 0).mean(), 0),
+                    f"{int((~res['regime_on']).sum())} regime-off months")
 
     t_perf, t_year, t_trades, t_risk, t_log = st.tabs(
         ["Performance", "Yearly & ETFs", "Trades", "Risk analytics", "Rebalance log"])
 
     with t_perf:
-        st.plotly_chart(an.equity_chart(net, bench, res["regime_on"], log=c["log_scale"]), width="stretch")
+        ck = f"{c['start']}_{c['end']}"
+        st.plotly_chart(an.equity_chart(net, bench, res["regime_on"], log=c["log_scale"]),
+                        width="stretch", key=f"eq_{ck}")
         a, b = st.columns(2)
-        with a: st.plotly_chart(an.drawdown_chart(net, bench), width="stretch")
-        with b: st.plotly_chart(an.holdings_chart(bt["weights"]), width="stretch")
-        st.markdown("#### Monthly returns heat map (strategy, %)")
-        st.plotly_chart(an.monthly_heatmap(net), width="stretch")
+        with a: st.plotly_chart(an.drawdown_chart(net, bench), width="stretch", key=f"dd_{ck}")
+        with b: st.plotly_chart(an.holdings_chart(bt["weights"]), width="stretch", key=f"hold_{ck}")
+        st.markdown("#### Monthly returns (net, after costs)")
+        st.caption("Click a month to see the ETFs held in that month. YEAR and NIFTY 50 are calendar-year totals. "
+                   "* = part-year.")
+        grid_col, held_col = st.columns([1.75, 1])
+        fig, _labels, _years = an.monthly_grid(net, nifty_s)
+        with grid_col:
+            ev = st.plotly_chart(fig, width="stretch", key=f"grid_{ck}",
+                                 on_select="rerun", selection_mode="points")
+        with held_col:
+            _held_panel(bt, _selected_month(ev, bt), c)
 
     with t_year:
         yr = engine.yearly_returns(net, bench.iloc[:, 0], "Nifty 50")

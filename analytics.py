@@ -231,3 +231,49 @@ def contribution_bar(contrib: pd.DataFrame) -> go.Figure:
 def trade_hist(trades: pd.DataFrame) -> go.Figure:
     fig = go.Figure(go.Histogram(x=trades["Trade return"] * 100, nbinsx=30, marker_color=PALETTE["bench2"]))
     return _layout(fig, "Distribution of trade returns (%)", height=320)
+
+
+MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def monthly_grid(strategy: pd.Series, bench: pd.Series) -> tuple[go.Figure, list[str], list[int]]:
+    """Month-by-year grid: 12 months, then YEAR (strategy) and NIFTY 50 totals.
+
+    Returns (figure, row labels, row years). Part-years are marked with '*'.
+    """
+    t = monthly_return_table(strategy)
+    years = [int(y) for y in t.index]
+    first, last = strategy.index.min(), strategy.index.max()
+    labels = []
+    for y in years:
+        part = (y == last.year and last.month < 12) or (y == first.year and first.month > 1)
+        labels.append(f"{y}*" if part else str(y))
+    nb = (1 + bench.reindex(strategy.index).fillna(0.0)).groupby(strategy.index.year).prod() - 1
+    nb = nb.reindex(years)
+    months = t[MONTH_LABELS].values * 100
+    yearly = t["Year"].values * 100
+    nifty = nb.values * 100
+    z = np.column_stack([months, yearly, nifty])
+    text = []
+    for row in z:
+        cells = []
+        for j, v in enumerate(row):
+            if np.isnan(v):
+                cells.append("")
+            elif j < 12:
+                cells.append(f"{v:.1f}")
+            else:
+                cells.append(f"{v:+.1f}%")
+        text.append(cells)
+    x = MONTH_LABELS + ["YEAR", "NIFTY 50"]
+    m = np.nanmax(np.abs(z)) if np.isfinite(z).any() else 1.0
+    fig = go.Figure(go.Heatmap(
+        z=z, x=x, y=labels, text=text, texttemplate="%{text}", textfont=dict(size=12),
+        colorscale=[[0, "#b42318"], [0.5, "#fbf8f1"], [1, "#1d4137"]],
+        zmin=-m, zmax=m, showscale=False, xgap=3, ygap=3,
+        hovertemplate="%{y} %{x}: %{z:.2f}%<extra></extra>"))
+    fig.update_yaxes(autorange="reversed", type="category")
+    fig.update_xaxes(side="top", type="category")
+    fig = _layout(fig, None, height=max(280, 36 * len(years) + 70))
+    fig.update_layout(margin=dict(l=50, r=10, t=30, b=10))
+    return fig, labels, years
