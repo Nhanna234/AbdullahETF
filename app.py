@@ -9,7 +9,7 @@ st.set_page_config(page_title="ETF Momentum Lab", page_icon="📈", layout="wide
 
 import engine  # noqa: E402
 
-BUILD = "2026-12-20 build C"
+BUILD = "2026-12-21 build D"
 REQUIRED = ["backtest", "live_signal", "trade_log", "trade_summary", "trade_by_etf", "yearly_returns",
             "completed_month_end", "rebalance_orders", "StrategyParams"]
 missing = [name for name in REQUIRED if not hasattr(engine, name)]

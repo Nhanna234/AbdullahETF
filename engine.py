@@ -28,6 +28,12 @@ class StrategyParams:
     regime_symbol: str = "NIFTY500"
     universe: list = field(default_factory=lambda: [u[0] for u in UNIVERSE])
     use_regime: bool = True          # False = pure momentum, used for the regime comparison
+    hold_rank: int = DEFAULTS["hold_rank"]                  # keep a holding while it ranks inside this
+    reset_months: tuple = tuple(DEFAULTS["reset_months"])  # equal-weight reset at these month-ends
+    use_trail_stop: bool = DEFAULTS["use_trail_stop"]
+    trail_stop_pct: float = DEFAULTS["trail_stop_pct"]     # sell after this fall from peak close
+    use_month_stop: bool = DEFAULTS["use_month_stop"]
+    month_stop_pct: float = DEFAULTS["month_stop_pct"]     # sell after this fall within a month
 
     def normalised_weights(self) -> tuple[float, float, float]:
         s = self.w3 + self.w6 + self.w12
@@ -106,114 +112,225 @@ def regime_table(monthly: pd.DataFrame, params: StrategyParams) -> pd.DataFrame:
     return out
 
 
-def target_weights(t_idx, mom: dict, regime: pd.DataFrame, params: StrategyParams,
-                   assets: list[str]) -> pd.Series:
-    """Target portfolio weights decided at month t close."""
-    w = pd.Series(0.0, index=assets + [params.cash_symbol])
-    regime_on = bool(regime.loc[t_idx, "regime_on"]) if t_idx in regime.index else False
-    if not params.use_regime:
-        regime_on = True
-    if not regime_on:
-        w[params.cash_symbol] = 1.0            # regime off: no fresh buys, all to LiquidBEES
-        return w
-    score_row = mom["score"].loc[t_idx]
-    elig = mom["eligible"].loc[t_idx]
-    candidates = score_row[elig].sort_values(ascending=False).head(params.top_n)
-    slot = 1.0 / params.top_n
-    for sym in candidates.index:
-        w[sym] = slot
-    w[params.cash_symbol] += 1.0 - w.sum()     # unfilled slots park in cash
+def _cash_daily(daily: pd.DataFrame, params: StrategyParams) -> pd.Series:
+    """Daily LiquidBEES price: the real series where it exists, otherwise a compounding fallback."""
+    days = (daily.index - daily.index[0]).days.to_numpy(dtype=float)
+    fallback = pd.Series((1 + params.cash_rate_annual) ** (days / 365.25), index=daily.index)
+    if params.cash_symbol in daily.columns:
+        real = daily[params.cash_symbol].ffill().bfill()
+        if real.notna().any():
+            return real.fillna(fallback)
+    return fallback
+
+
+def _mark(units: dict, cash_units: float, row: pd.Series, cash: str) -> float:
+    return sum(u * float(row[s]) for s, u in units.items()) + cash_units * float(row[cash])
+
+
+def _weights(units: dict, cash_units: float, row: pd.Series, cash: str, nav: float) -> dict:
+    w = {s: units[s] * float(row[s]) / nav for s in units}
+    w[cash] = cash_units * float(row[cash]) / nav
     return w
 
 
-# --------------------------------------------------------------------------- backtest
-def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
-    monthly, _ = completed_month_end(prices_daily)
+def _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash):
+    """Intra-month stops, checked on every trading day.
+
+    A stopped position is sold at that day's close; the proceeds sit in LiquidBEES until the next
+    month-end decision. Mutates units, peak and ref. Returns (cash_units, stop_cost, stop_sales, notes).
+    """
+    stop_cost = stop_sales = 0.0
+    notes = []
+    for d in days:
+        row = daily.loc[d]
+        cash_px = float(row[cash])
+        for s in list(units):
+            p = float(row[s])
+            peak[s] = max(peak[s], p)
+            hit = None
+            if params.use_trail_stop and p <= (1 - params.trail_stop_pct) * peak[s]:
+                hit = f"{params.trail_stop_pct:.0%} fall from peak close"
+            elif params.use_month_stop and p <= (1 - params.month_stop_pct) * ref[s]:
+                hit = f"{params.month_stop_pct:.0%} fall within the month"
+            if hit is None:
+                continue
+            proceeds = units[s] * p
+            fee = proceeds * c_rate
+            stop_cost += fee
+            stop_sales += proceeds
+            cash_units += (proceeds - fee) / cash_px
+            notes.append((s, f"{hit}, {d:%d-%b-%Y}"))
+            del units[s], peak[s], ref[s]
+    return cash_units, stop_cost, stop_sales, notes
+
+
+def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = False) -> dict:
+    """Monthly decisions at each completed month-end close, with daily stops in between.
+
+    Positions drift with price between resets. Equal-weight resets happen at the month-ends listed in
+    params.reset_months. Cash is LiquidBEES. No look-ahead: decisions use closes up to t only; the
+    holding period t -> next month-end is what the portfolio earns.
+    """
     cash = params.cash_symbol
-    if cash not in monthly.columns:
-        monthly[cash] = np.nan
+    daily = prices_daily.sort_index().copy()
+    daily[cash] = _cash_daily(daily, params)
+    daily = daily.ffill()
+    monthly, partial = completed_month_end(daily)
+    if params.regime_symbol not in monthly.columns:
+        monthly[params.regime_symbol] = np.nan
     mom = momentum_table(monthly, params)
     regime = regime_table(monthly, params)
     assets = list(mom["score"].columns)
-    # Monthly simple returns for every series used
     rets = monthly.pct_change()
-    fallback_cash = (1 + params.cash_rate_annual) ** (1 / 12) - 1
-    cash_ret = rets[cash].fillna(fallback_cash)
-
-    rows, weights_rows = [], []
-    prev_w = pd.Series(0.0, index=assets + [cash])
-    nav = 1.0
-    navs = []
+    c_rate = params.cost_bps / 10_000 + params.slippage_pct / 100
     dates = monthly.index
-    for i, t in enumerate(dates[:-1]):                 # last month has no forward return
-        no_regime_data = params.use_regime and pd.isna(regime.loc[t, "index"])
-        if mom["score"].loc[t].notna().sum() == 0 or no_regime_data:
-            continue                                  # warm-up: no ETF has 12M history yet
-        w = target_weights(t, mom, regime, params, assets)
-        nxt = dates[i + 1]
-        asset_ret = rets.loc[nxt, assets].fillna(0.0)
-        gross = float((w[assets] * asset_ret).sum() + w[cash] * cash_ret.loc[nxt])
-        turnover = float((w - prev_w.reindex(w.index).fillna(0.0)).abs().sum())
-        cost = turnover * (params.cost_bps / 10_000 + params.slippage_pct / 100)
-        net = gross - cost
-        nav *= (1 + net)
-        navs.append((nxt, nav))
-        rows.append({"date": nxt, "signal_date": t, "gross": gross, "cost": cost, "net": net,
-                     "turnover": turnover, "regime_on": bool(regime.loc[t, "regime_on"]),
-                     "n_holdings": int((w.drop(cash) > 0).sum()),
-                     "holdings": ", ".join(w.drop(cash)[w.drop(cash) > 0].index)})
-        weights_rows.append(w.rename(nxt))
-        prev_w = w
+    N = params.top_n
 
+    def row_at(t):
+        return daily.loc[:t].iloc[-1]
+
+    units: dict = {}
+    peak: dict = {}
+    ref: dict = {}
+    cash_units = 1.0 / float(row_at(dates[0])[cash])
+    rows, wrows = [], []
+    live_info = None
+    for i, t in enumerate(dates):
+        last = i == len(dates) - 1
+        pt = row_at(t)
+        score_row = mom["score"].loc[t]
+        warm = score_row.notna().sum() == 0
+        has_regime = not pd.isna(regime.loc[t, "index"])
+        no_regime_data = params.use_regime and not has_regime
+        if (warm or no_regime_data) and not units:
+            continue                                   # warm-up: nothing held and no complete signal yet
+        nav_pre = _mark(units, cash_units, pt, cash)
+        regime_on = bool(regime.loc[t, "regime_on"]) if has_regime else False
+        if not params.use_regime:
+            regime_on = True
+        decided = not (warm or no_regime_data)
+        dec_turnover = dec_cost = 0.0
+        nav_after = nav_pre
+        if decided:
+            elig = mom["eligible"].loc[t]
+            ranked = score_row[elig].sort_values(ascending=False)
+            rank = {s: k + 1 for k, s in enumerate(ranked.index)}
+            reset = t.month in params.reset_months
+            cur = _weights(units, cash_units, pt, cash, nav_pre)
+            # Hold band: a position stays while it ranks inside the top hold_rank; regime OFF exits everything
+            kept = [s for s in units if regime_on and rank.get(s, np.inf) <= params.hold_rank]
+            frac = {s: (1.0 / N if reset else cur[s]) for s in kept}
+            if regime_on:
+                cand = [s for s in ranked.index[:N] if s not in frac]
+                k = min(max(N - len(kept), 0), len(cand))
+                pick = cand[:k]
+                if reset:
+                    for s in pick:
+                        frac[s] = 1.0 / N
+                elif pick:
+                    free = 1.0 - sum(frac.values())       # all released and parked cash goes to new names
+                    for s in pick:
+                        frac[s] = free / k
+            cash_target = 1.0 - sum(frac.values())
+            names = (set(cur) | set(frac)) - {cash}
+            dec_turnover = (sum(abs(frac.get(s, 0.0) - cur.get(s, 0.0)) for s in names)
+                            + abs(cash_target - cur.get(cash, 0.0)))
+            dec_cost = dec_turnover * c_rate
+            nav_after = nav_pre * (1 - dec_cost)
+            old_peak = peak
+            units = {s: frac[s] * nav_after / float(pt[s]) for s in frac if frac[s] > 1e-12}
+            ref = {s: float(pt[s]) for s in units}
+            peak = {s: max(old_peak.get(s, -np.inf), float(pt[s])) for s in units}
+            cash_units = cash_target * nav_after / float(pt[cash])
+        wt_target = _weights(units, cash_units, pt, cash, nav_after)
+        if last:
+            if live:
+                live_info = {"decision_date": t, "decided": decided, "target": wt_target}
+                days = daily.index[daily.index > t]
+                cash_units, _, _, notes = _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash)
+                last_row = daily.iloc[-1]
+                nav_last = _mark(units, cash_units, last_row, cash)
+                live_info.update(stops=notes, last_date=daily.index[-1],
+                                 current=_weights(units, cash_units, last_row, cash, nav_last))
+            break
+        nxt = dates[i + 1]
+        held_after = [s for s in assets if s in units]
+        days = daily.index[(daily.index > t) & (daily.index <= nxt)]
+        cash_units, stop_cost, stop_sales, notes = _run_path(units, peak, ref, cash_units, days, daily, params,
+                                                             c_rate, cash)
+        nav_end = _mark(units, cash_units, row_at(nxt), cash)
+        cost_ccy = nav_pre * dec_cost + stop_cost
+        net = nav_end / nav_pre - 1
+        cost = cost_ccy / nav_pre
+        rows.append({"date": nxt, "signal_date": t, "gross": net + cost, "cost": cost, "net": net,
+                     "turnover": dec_turnover + stop_sales / nav_pre, "regime_on": regime_on,
+                     "n_holdings": len(held_after), "holdings": ", ".join(held_after),
+                     "stops": "; ".join(f"{s}: {txt}" for s, txt in notes)})
+        wrows.append(pd.Series(wt_target).reindex(assets + [cash]).fillna(0.0).rename(nxt))
+
+    if live:
+        return {"monthly": monthly, "signals": mom, "regime": regime, "daily": daily,
+                "partial": partial, "live": live_info}
     if not rows:
         reasons = []
         if params.regime_symbol not in monthly.columns or monthly[params.regime_symbol].notna().sum() == 0:
             reasons.append(f"the regime index '{params.regime_symbol}' has no data (set the correct Yahoo "
                            "ticker in the sidebar, or upload a CSV that includes it)")
-        if monthly[[c for c in mom["score"].columns]].notna().sum().max() < 13:
+        if monthly[assets].notna().sum().max() < 13:
             reasons.append("no ETF has 13 or more months of data (move the start date earlier)")
         if not reasons:
             reasons.append("no month had a complete signal (check the data)")
         raise ValueError("Backtest produced no trades: " + "; ".join(reasons) + ".")
     res = pd.DataFrame(rows).set_index("date")
-    weights = pd.DataFrame(weights_rows)
-    cash_series = cash_ret.reindex(res.index)
+    weights = pd.DataFrame(wrows)
+    cash_series = rets[cash].reindex(res.index)
     bench = {}
     for label, sym in {"Nifty 50": "NIFTYBEES", "Nasdaq-100": "MON100"}.items():
         if sym in rets.columns:
             bench[label] = rets[sym].reindex(res.index)
     bench["Cash (LiquidBEES)"] = cash_series
-    return {
-        "monthly": monthly, "signals": mom, "regime": regime, "result": res,
-        "weights": weights, "asset_returns": rets.reindex(res.index)[assets],
-        "benchmarks": pd.DataFrame(bench), "params": params,
-    }
+    return {"monthly": monthly, "signals": mom, "regime": regime, "result": res, "weights": weights,
+            "asset_returns": rets.reindex(res.index)[assets], "benchmarks": pd.DataFrame(bench),
+            "params": params, "daily": daily, "partial": partial}
+
+
+def backtest(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
+    out = _simulate(prices_daily, params)
+    return {"monthly": out["monthly"], "signals": out["signals"], "regime": out["regime"],
+            "result": out["result"], "weights": out["weights"], "asset_returns": out["asset_returns"],
+            "benchmarks": out["benchmarks"], "params": params}
 
 
 # --------------------------------------------------------------------------- live
 def live_signal(prices_daily: pd.DataFrame, params: StrategyParams) -> dict:
-    """Signal using the most recent close; flags whether the latest month is complete."""
-    monthly, partial = completed_month_end(prices_daily)
-    last_date = prices_daily.index.max()
-    t = monthly.index[-1]
-    cash = params.cash_symbol
-    if cash not in monthly.columns:
-        monthly[cash] = np.nan
-    mom = momentum_table(monthly, params)
-    regime = regime_table(monthly, params)
-    assets = list(mom["score"].columns)
-    w = target_weights(t, mom, regime, params, assets)
+    """Latest decision (last completed month-end) plus stops that have fired since then.
+
+    'Target weight' is the decision taken at the last completed month-end. 'Current weight' is what the
+    portfolio holds on the latest price date after any stop-outs since that decision.
+    """
+    out = _simulate(prices_daily, params, live=True)
+    lv = out["live"]
+    if lv is None:
+        raise ValueError("No month has a complete signal yet. Move the start date earlier.")
+    t, mom, regime = lv["decision_date"], out["signals"], out["regime"]
+    cols = list(mom["score"].columns) + [params.cash_symbol]
+    target = pd.Series(lv["target"]).reindex(cols).fillna(0.0)
+    current = pd.Series(lv["current"]).reindex(cols).fillna(0.0)
     table = pd.DataFrame({
         "R3M": mom["r3"].loc[t], "R6M": mom["r6"].loc[t], "R12M": mom["r12"].loc[t],
         "Score": mom["score"].loc[t], "Eligible": mom["eligible"].loc[t],
     }).sort_values("Score", ascending=False)
-    table["Target weight"] = w.reindex(table.index).fillna(0.0)
+    table["Target weight"] = target.reindex(table.index).fillna(0.0)
+    table["Current weight"] = current.reindex(table.index).fillna(0.0)
+    stop_map = dict(lv["stops"])
+    table["Stop hit"] = [stop_map.get(s, "") for s in table.index]
     return {
-        "as_of": last_date, "month_end_used": t, "partial_month": partial,
+        "as_of": lv["last_date"], "month_end_used": t, "partial_month": out["partial"],
+        "decided": lv["decided"],
         "regime_on": bool(regime.loc[t, "regime_on"]),
         "index_close": float(regime.loc[t, "index"]), "index_ema": float(regime.loc[t, "ema"]),
-        "table": table, "weights": w,
-        "latest_prices": prices_daily.ffill().iloc[-1],
+        "table": table, "weights": current, "target_weights": target, "stops": lv["stops"],
+        "latest_prices": out["daily"].iloc[-1],
     }
 
 

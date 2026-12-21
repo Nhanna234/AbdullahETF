@@ -41,8 +41,24 @@ def render():
                        f"3M {c['w3']/total:.0%} · 6M {c['w6']/total:.0%} · 12M {c['w12']/total:.0%}.")
         g1, g2 = st.columns(2)
         c["min12"] = g1.number_input("Minimum 12M return to qualify (%)", -50.0, 100.0, float(c["min12"]), 1.0,
-                                     help="Proposed default 0%. Not yet confirmed.")
-        c["top_n"] = g2.slider("Positions (equal weight)", 1, 5, int(c["top_n"]))
+                                     help="An ETF needs a 12-month return above this to be eligible. Default 5%.")
+        c["top_n"] = g2.slider("Positions (equal weight, 1/N each)", 1, 5, int(c["top_n"]))
+        c["hold_rank"] = st.slider("Sell when rank falls below (hold band)", int(c["top_n"]), 15, int(c["hold_rank"]),
+                                   help="A holding stays while it ranks inside this number. New buys still come "
+                                        "from the top N.")
+        st.caption("Equal-weight reset to 1/N each at the June and December month-ends. Between resets, weights "
+                   "drift with price.")
+
+        st.markdown("#### Stop-losses (checked daily, in between month-ends)")
+        s1, s2 = st.columns(2)
+        c["trail_on"] = s1.toggle("Trailing stop from peak close", value=bool(c["trail_on"]))
+        c["trail_pct"] = s1.number_input("Fall from peak close (%)", 1.0, 90.0, float(c["trail_pct"]), 1.0,
+                                         disabled=not c["trail_on"])
+        c["month_on"] = s2.toggle("Stop on fall within a month", value=bool(c["month_on"]))
+        c["month_pct"] = s2.number_input("Fall within the month (%)", 1.0, 90.0, float(c["month_pct"]), 1.0,
+                                         disabled=not c["month_on"])
+        st.caption("A stopped position is sold at that day's close. Proceeds go to LiquidBEES until the next "
+                   "month-end decision.")
 
     with right:
         st.markdown("#### Universe")
@@ -53,7 +69,7 @@ def render():
             {"Avg value ₹Cr/day": "{:,.1f}"}), width="stretch", height=300, hide_index=True)
 
         st.markdown("#### Regime filter")
-        c["use_regime"] = st.toggle("Nifty 500 vs EMA regime filter", value=bool(c["use_regime"]))
+        c["use_regime"] = st.toggle("Nifty 500 vs EMA regime filter (ON = market gate)", value=bool(c["use_regime"]))
         e1, e2 = st.columns(2)
         c["ema"] = e1.number_input("EMA span (months)", 2, 24, int(c["ema"]), 1)
         c["regime_ticker"] = e2.text_input("Nifty 500 Yahoo ticker", value=c["regime_ticker"])

@@ -20,14 +20,68 @@ def test_weights_sum_to_one_every_month():
     assert np.allclose(w.sum(axis=1), 1.0)
 
 
-def test_top_n_equal_weight_and_cash_fill():
+def test_at_most_top_n_positions_and_equal_weight_at_reset():
     px = _prices()
     out = engine.backtest(px, engine.StrategyParams(top_n=3))
-    w = out["weights"]
-    risky = w.drop(columns=engine.StrategyParams().cash_symbol)
-    for _, row in risky.iterrows():
-        nonzero = row[row > 0]
-        assert len(nonzero) in (0, 3) or np.allclose(nonzero, 1 / 3)  # equal weight, or all cash
+    w, res = out["weights"], out["result"]
+    cash = engine.StrategyParams().cash_symbol
+    risky = w.drop(columns=cash)
+    assert ((risky > 1e-12).sum(axis=1) <= 3).all()
+    reset_rows = res.index[pd.to_datetime(res["signal_date"]).dt.month.isin([6, 12])]
+    for d in reset_rows:
+        held = risky.loc[d][risky.loc[d] > 1e-12]
+        assert np.allclose(held.values, 1 / 3) or len(held) == 0   # reset to 1/N at June and December
+
+
+def test_trailing_stop_exits_mid_month_and_parks_in_cash():
+    idx = pd.bdate_range("2020-01-01", "2022-12-31")
+    g = 1.01 ** (1 / 21)
+    p = 100 * g ** np.arange(len(idx))
+    p = np.where(idx >= pd.Timestamp("2022-04-15"), p * 0.70, p)   # 30% drop on 15-Apr-2022
+    px = pd.DataFrame({"AAA": p}, index=idx)
+    params = engine.StrategyParams(universe=["AAA"], top_n=1, use_regime=False, cost_bps=0, slippage_pct=0.0)
+    out = engine.backtest(px, params)
+    res, w = out["result"], out["weights"]
+    stop_row = res.loc[pd.Timestamp("2022-04-30")]              # decision 31-Mar, earned through 30-Apr
+    assert "AAA" in stop_row["stops"] and "fall from peak" in stop_row["stops"]
+    after = w.loc[pd.Timestamp("2022-05-31")]                   # decision 30-Apr: AAA now negative 12M, not eligible
+    assert after["AAA"] == 0.0 and np.isclose(after["LIQUIDBEES"], 1.0)
+
+
+def test_month_stop_fires_on_fall_within_month():
+    idx = pd.bdate_range("2020-01-01", "2022-12-31")
+    g = 1.01 ** (1 / 21)
+    p = 100 * g ** np.arange(len(idx))
+    p = np.where(idx >= pd.Timestamp("2022-04-15"), p * 0.88, p)   # 12% drop: monthly stop (10%), not trailing (20%)
+    px = pd.DataFrame({"AAA": p}, index=idx)
+    params = engine.StrategyParams(universe=["AAA"], top_n=1, use_regime=False, cost_bps=0, slippage_pct=0.0,
+                                   use_trail_stop=False)
+    res = engine.backtest(px, params)["result"]
+    assert "fall within the month" in res.loc[pd.Timestamp("2022-04-30"), "stops"]
+
+
+def test_stops_can_be_switched_off():
+    idx = pd.bdate_range("2020-01-01", "2022-12-31")
+    g = 1.01 ** (1 / 21)
+    p = 100 * g ** np.arange(len(idx))
+    p = np.where(idx >= pd.Timestamp("2022-04-15"), p * 0.70, p)
+    px = pd.DataFrame({"AAA": p}, index=idx)
+    params = engine.StrategyParams(universe=["AAA"], top_n=1, use_regime=False, use_trail_stop=False,
+                                   use_month_stop=False)
+    res = engine.backtest(px, params)["result"]
+    assert (res["stops"] == "").all()
+
+
+def test_default_gate_is_5_percent_and_regime_defaults_on():
+    p = engine.StrategyParams()
+    assert np.isclose(p.min_ret_12m, 0.05) and p.use_regime is True and p.hold_rank == 5
+
+
+def test_live_signal_target_and_current_weights_each_sum_to_one():
+    ls = engine.live_signal(_prices(), engine.StrategyParams())
+    assert np.isclose(ls["target_weights"].sum(), 1.0)
+    assert np.isclose(ls["weights"].sum(), 1.0)
+    assert {"Target weight", "Current weight", "Stop hit"} <= set(ls["table"].columns)
 
 
 def test_regime_off_means_all_cash():
@@ -126,8 +180,9 @@ def test_stress_entry_arithmetic_and_only_new_buys_change():
 def test_slippage_lowers_every_month_with_trades():
     px = _prices(seed=4)
     base = engine.StrategyParams(use_regime=False, universe=[u[0] for u in __import__("config").UNIVERSE])
-    a = engine.backtest(px, base)["result"]["net"]
-    b = engine.backtest(px, engine.StrategyParams(**{**base.as_dict(), "slippage_pct": 0.5}))["result"]["net"]
-    assert (a.index == b.index).all()
-    assert (b <= a + 1e-12).all()
-    assert (a - b).max() > 0
+    ra = engine.backtest(px, base)["result"]
+    rb = engine.backtest(px, engine.StrategyParams(**{**base.as_dict(), "slippage_pct": 0.5}))["result"]
+    assert (ra.index == rb.index).all()
+    # Drift and stops mean slippage can change which names are held, so judge the whole path, not each month
+    assert (1 + rb["net"]).prod() < (1 + ra["net"]).prod()
+    assert rb["cost"].sum() > ra["cost"].sum()

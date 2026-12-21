@@ -18,9 +18,12 @@ DEFAULT_CFG = {
     "end": dt.date.today(),
     "universe": [u[0] for u in UNIVERSE],
     "w3": 40, "w6": 35, "w12": 25,
-    "min12": 0.0,
+    "min12": 5.0,
+    "hold_rank": DEFAULTS["hold_rank"],
+    "trail_on": DEFAULTS["use_trail_stop"], "trail_pct": DEFAULTS["trail_stop_pct"] * 100,
+    "month_on": DEFAULTS["use_month_stop"], "month_pct": DEFAULTS["month_stop_pct"] * 100,
     "top_n": DEFAULTS["top_n"],
-    "use_regime": False,
+    "use_regime": True,
     "regime_ticker": REGIME_INDEX["yahoo"],
     "ema": DEFAULTS["ema_span"],
     "cost": DEFAULTS["cost_bps"],
@@ -43,6 +46,9 @@ def params_from(c: dict) -> engine.StrategyParams:
         w3=c["w3"], w6=c["w6"], w12=c["w12"], min_ret_12m=c["min12"] / 100, top_n=c["top_n"],
         ema_span=c["ema"], cost_bps=c["cost"], slippage_pct=float(c.get("slippage", 0.0)),
         use_regime=c["use_regime"], universe=list(c["universe"]),
+        hold_rank=int(c["hold_rank"]), use_trail_stop=bool(c["trail_on"]),
+        trail_stop_pct=float(c["trail_pct"]) / 100, use_month_stop=bool(c["month_on"]),
+        month_stop_pct=float(c["month_pct"]) / 100,
     )
 
 
@@ -158,7 +164,8 @@ def _trim_backtest(bt: dict, start: dt.date) -> dict:
 
 def _settings_key(c: dict) -> str:
     keys = ["source", "start", "end", "universe", "w3", "w6", "w12", "min12", "top_n", "use_regime",
-            "regime_ticker", "ema", "cost", "slippage"]
+            "regime_ticker", "ema", "cost", "slippage", "hold_rank", "trail_on", "trail_pct",
+            "month_on", "month_pct"]
     return json.dumps({k: (str(c[k]) if isinstance(c[k], (dt.date,)) else c[k]) for k in keys}, sort_keys=True, default=str)
 
 

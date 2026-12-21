@@ -29,7 +29,7 @@ CASH_YAHOO = "LIQUIDBEES.NS"
 CASH_VALUE_CR = 402.7
 
 # Regime index (market breadth / trend proxy). Yahoo symbol for Nifty 500 price index. VERIFY.
-REGIME_INDEX = {"name": "NIFTY500", "yahoo": "^CRSLDX500"}
+REGIME_INDEX = {"name": "NIFTY500", "yahoo": "^CRSLDX"}  # user-verified: ^CRSLDX returns data
 BENCHMARKS = {"Nifty 50 (NIFTYBEES)": "NIFTYBEES", "Nasdaq-100 (MON100)": "MON100"}
 
 # Default strategy parameters (user-confirmed where noted)
@@ -37,7 +37,13 @@ DEFAULTS = {
     "w3": 0.40,            # confirmed
     "w6": 0.35,            # confirmed
     "w12": 0.25,           # confirmed
-    "min_ret_12m": 0.00,  # PROPOSED default; user has not confirmed the threshold
+    "min_ret_12m": 0.05,  # user-set: 12M return must exceed 5% to qualify
+    "hold_rank": 5,       # sell a holding only when its rank falls above 5
+    "reset_months": (6, 12),  # equal-weight (1/N) reset at June and December month-ends
+    "use_trail_stop": True,
+    "trail_stop_pct": 0.20,   # sell after a 20% fall from the peak close since entry (daily)
+    "use_month_stop": True,
+    "month_stop_pct": 0.10,   # sell after a 10% fall within the month (daily)
     "top_n": 3,            # confirmed (equal weight top 3)
     "ema_span": 10,        # confirmed (Nifty 500 above 10M EMA)
     "cost_bps": 10.0,      # assumption: 0.10% per unit of turnover (brokerage+STT+impact)

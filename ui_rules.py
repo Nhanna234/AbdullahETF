@@ -11,46 +11,58 @@ SECTIONS = [
         "LiquidBEES is used only for parking. It is never ranked.",
     ]),
     ("2", "Calendar", [
-        "Decisions are taken at the month-end close of the last completed calendar month.",
-        "The portfolio is held for the next calendar month, then rebalanced to the new targets.",
-        "A month's return runs from one month-end close to the next. No future prices are used for a decision.",
+        "Decisions (ranking, buys, rank-based sells and resets) are taken at the month-end close of the last completed month.",
+        "Stop-losses are checked on every trading day in between, and can fire at any point in the month.",
+        "No future prices are used for a decision.",
     ]),
     ("3", "Momentum score", [
         "R3M, R6M, R12M = price return over the last 3, 6 and 12 completed months.",
         "Score = w₃ × R3M + w₆ × R6M + w₁₂ × R12M. Default weights 40% / 35% / 25%. Weights are normalised to 100%.",
     ]),
     ("4", "Eligibility gate", [
-        "An ETF qualifies only if its 12-month return is above the minimum (default 0%; not yet confirmed).",
+        "An ETF is eligible only if its 12-month return is above the minimum (default 5%, user-set).",
         "It also needs enough history for all three lookbacks.",
-        "Qualifying ETFs are ranked by score, highest first.",
+        "Eligible ETFs are ranked by score, highest first. Ineligible ETFs have no rank.",
     ]),
-    ("5", "Regime filter", [
-        "Regime is ON when the Nifty 500 month-end close is above its 10-month EMA.",
-        "Regime OFF: no fresh buys. The whole portfolio moves to LiquidBEES.",
-        "App default: filter OFF (pure momentum). Turn it on in Strategy settings; it needs Nifty 500 data.",
+    ("5", "Regime filter (market gate)", [
+        "Regime is ON when the Nifty 500 (^CRSLDX) month-end close is above its 10-month EMA. ON by default.",
+        "Regime OFF at a month-end: no fresh buys, and every position is sold to LiquidBEES.",
     ]),
-    ("6", "Portfolio construction", [
-        "Hold the top 3 qualifying ETFs at equal weight (one-third each).",
-        "Any unfilled slot, when fewer than 3 qualify, is parked in LiquidBEES.",
+    ("6", "Buy rule", [
+        "Fill empty slots with the top-ranked eligible ETFs that are not already held (top 3 by default).",
+        "Each new position receives the cash released by sells and any parked cash, split equally across the names bought.",
+        "If fewer names qualify than there are empty slots, the rest stays in LiquidBEES until the next month-end.",
     ]),
-    ("7", "Costs & execution", [
-        "Monthly rebalance to target weights. Cost = turnover × (bps + slippage). Defaults: 10 bps and 0.5% slippage, "
-        "applied to every buy and sell.",
+    ("7", "Sell rules", [
+        "Rank sell: a holding is sold at the month-end when its rank falls above the hold band (default 5), or when it "
+        "becomes ineligible.",
+        "Trailing stop (daily): sold after a 20% fall from its peak close since entry.",
+        "Monthly stop (daily): sold after a 10% fall within the calendar month (from the prior month-end close).",
+        "Stop-outs are sold at that day's close. Proceeds go to LiquidBEES until the next month-end decision, when they "
+        "are reinvested under the buy rule.",
+        "A holding that is not sold keeps its weight. Weights drift with price until the reset.",
+    ]),
+    ("8", "Equal-weight reset", [
+        "Once every six months, at the June and December month-ends, each held position is reset to 1/3 of portfolio value. "
+        "Cash is the remainder when fewer than three positions are held.",
+        "Between resets there is no trimming or topping up.",
+    ]),
+    ("9", "Costs & execution", [
+        "Cost = turnover × (bps + slippage). Defaults: 10 bps and 0.5% slippage, applied to every buy and sell, including stop-outs.",
         "Entry stress test (Backtest page, Yahoo data only): each new purchase is re-priced at the first-day close "
-        "or first-day high of its entry month, instead of the prior month-end close.",
+        "or first-day high of its entry month, instead of the prior month-end close. It does not model stop-outs.",
         "Not modelled: taxes, brokerage plans, bid-ask spread on thin ETFs, slippage beyond the bps input.",
         "Execution is manual. The app produces order sheets; it never places trades.",
     ]),
-    ("8", "Risk target", [
+    ("10", "Risk target", [
         "Goal: beat Nifty 50 and Nasdaq-100 (MON100) returns with a maximum drawdown below 15%.",
     ]),
 ]
 
 OPEN = [
-    "Exact 12-month minimum return threshold (proposed 0%).",
-    "Whether to exit existing positions on regime OFF (current build: yes, full exit to LiquidBEES).",
-    "Stop-loss rules (none in the current specification).",
+    "Stop-loss levels (20% from peak close, 10% within month) are user-set and can be changed in Strategy settings.",
     "Whether PSU-basket ETFs (CPSEETF) belong in the universe (currently included).",
+    "Yahoo data for ^CRSLDX is reported working by the user; verify the history start before reading long backtests.",
 ]
 
 
