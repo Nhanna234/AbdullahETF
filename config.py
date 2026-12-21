@@ -22,6 +22,9 @@ UNIVERSE = [
     ("GOLDBEES",   "GOLDBEES.NS",    "Gold",                           "Commodity", 312.0, ""),
     ("SILVERBEES", "SILVERBEES.NS",  "Silver",                         "Commodity", 412.0, ""),
     ("ALPHAETF",   "ALPHAETF.NS",    "Nifty Alpha 50 (index)",         "Broad",      1.3, "VERIFY index and Yahoo symbol"),
+    ("BANKBEES",   "BANKBEES.NS",    "Nifty Bank",                     "Sector",   float("nan"), "Replica only: excluded from your rules"),
+    ("PSUBNKBEES", "PSUBNKBEES.NS",  "Nifty PSU Bank",                 "Sector",   float("nan"), "Replica only: excluded from your rules"),
+    ("INFRABEES",  "INFRABEES.NS",   "Nifty Infrastructure",           "Sector",   float("nan"), "Replica only: liquidity not measured"),
 ]
 
 CASH_SYMBOL = "LIQUIDBEES"
@@ -53,3 +56,6 @@ DEFAULTS = {
 }
 
 # Yahoo data availability differs per ETF; the app warns when an ETF has short history.
+
+# ETFs that exist only for the Quantinuous replica; kept out of your own rules by default
+REPLICA_ONLY = {"BANKBEES", "PSUBNKBEES", "INFRABEES"}

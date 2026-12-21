@@ -69,6 +69,13 @@ OPEN = [
 def render():
     header("Workspace / Rules", "Strategy rules",
            "The exact specification the engine applies. Read this before trusting any number.")
+    from ui_state import QUANT_RULES, cfg
+    if cfg().get("rule_set") == QUANT_RULES:
+        st.info("The Quantinuous replica is selected. The sections below describe your rules. The replica's "
+                "rules are: 50/30/20 weights on 63/126/252 trading-day returns; no 5% gate; top 2 equal weight, "
+                "re-ranked every month; no stops; NIFTYBEES 200-day SMA regime checked daily (full cash exit "
+                "below it); signal on the prior day's close, trade at the next trading day's close; "
+                "10 bps cost, slippage off by default.")
     left, right = st.columns([1.6, 1])
     with left:
         for num, title, items in SECTIONS:

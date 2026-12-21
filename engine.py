@@ -34,6 +34,10 @@ class StrategyParams:
     trail_stop_pct: float = DEFAULTS["trail_stop_pct"]     # sell after this fall from peak close
     use_month_stop: bool = DEFAULTS["use_month_stop"]
     month_stop_pct: float = DEFAULTS["month_stop_pct"]     # sell after this fall within a month
+    momentum_basis: str = "months"   # "months": month-end closes; "days": 63/126/252 trading days
+    regime_mode: str = "ema_month"   # "ema_month": regime index vs EMA on month-ends; "sma_day": daily SMA
+    sma_days: int = 200
+    exec_lag: int = 0                 # 0: trade at the signal close; 1: trade at the next trading day's close
 
     def normalised_weights(self) -> tuple[float, float, float]:
         s = self.w3 + self.w6 + self.w12
@@ -133,7 +137,7 @@ def _weights(units: dict, cash_units: float, row: pd.Series, cash: str, nav: flo
     return w
 
 
-def _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash):
+def _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash, off_days=frozenset()):
     """Intra-month stops, checked on every trading day.
 
     A stopped position is sold at that day's close; the proceeds sit in LiquidBEES until the next
@@ -144,11 +148,14 @@ def _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash):
     for d in days:
         row = daily.loc[d]
         cash_px = float(row[cash])
+        forced = d in off_days               # daily regime exit: full cash when the regime index is off
         for s in list(units):
             p = float(row[s])
             peak[s] = max(peak[s], p)
             hit = None
-            if params.use_trail_stop and p <= (1 - params.trail_stop_pct) * peak[s]:
+            if forced:
+                hit = f"regime off: {params.regime_symbol} closed below its {params.sma_days}-day SMA"
+            elif params.use_trail_stop and p <= (1 - params.trail_stop_pct) * peak[s]:
                 hit = f"{params.trail_stop_pct:.0%} fall from peak close"
             elif params.use_month_stop and p <= (1 - params.month_stop_pct) * ref[s]:
                 hit = f"{params.month_stop_pct:.0%} fall within the month"
@@ -164,12 +171,38 @@ def _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash):
     return cash_units, stop_cost, stop_sales, notes
 
 
-def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = False) -> dict:
-    """Monthly decisions at each completed month-end close, with daily stops in between.
+def momentum_days(daily: pd.DataFrame, assets: list, sig_pos: np.ndarray, dates: pd.DatetimeIndex,
+                  params: StrategyParams) -> dict:
+    """Momentum on trading-day lookbacks (63 / 126 / 252 rows), sampled at each signal close."""
+    w3, w6, w12 = params.normalised_weights()
+    px = daily[assets]
+    rs = {}
+    valid = np.asarray(sig_pos) >= 0
+    for key, k in (("r3", 63), ("r6", 126), ("r12", 252)):
+        r = (px / px.shift(k) - 1).to_numpy()
+        vals = np.full((len(dates), len(assets)), np.nan)
+        vals[valid] = r[np.asarray(sig_pos)[valid]]
+        rs[key] = pd.DataFrame(vals, index=dates, columns=assets)
+    score = w3 * rs["r3"] + w6 * rs["r6"] + w12 * rs["r12"]
+    eligible = (rs["r12"] > params.min_ret_12m) & score.notna()
+    return {**rs, "score": score, "eligible": eligible}
 
-    Positions drift with price between resets. Equal-weight resets happen at the month-ends listed in
-    params.reset_months. Cash is LiquidBEES. No look-ahead: decisions use closes up to t only; the
-    holding period t -> next month-end is what the portfolio earns.
+
+def regime_daily(daily: pd.DataFrame, sig_pos: np.ndarray, dates: pd.DatetimeIndex,
+                 params: StrategyParams) -> pd.DataFrame:
+    """Regime on daily closes: close above its simple moving average (sma_days) at the signal close."""
+    s = daily[params.regime_symbol]
+    sma = s.rolling(params.sma_days, min_periods=params.sma_days).mean()
+    pos = np.asarray(sig_pos)
+    out = pd.DataFrame({"index": s.to_numpy()[pos], "ema": sma.to_numpy()[pos]}, index=dates)
+    out["regime_on"] = (out["index"] > out["ema"]) & out["ema"].notna()
+    return out
+
+
+def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = False) -> dict:
+    """Decisions at each completed month-end signal close; trades at the signal close (exec_lag=0) or the
+    next trading day's close (exec_lag=1). Positions drift with price between resets. Daily stops run in
+    between. No look-ahead: decisions use data up to the signal close only.
     """
     cash = params.cash_symbol
     daily = prices_daily.sort_index().copy()
@@ -178,26 +211,38 @@ def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = F
     monthly, partial = completed_month_end(daily)
     if params.regime_symbol not in monthly.columns:
         monthly[params.regime_symbol] = np.nan
-    mom = momentum_table(monthly, params)
-    regime = regime_table(monthly, params)
+    dates = monthly.index
+    sig_pos = np.clip(np.asarray(daily.index.searchsorted(dates, side="right") - 1), 0, len(daily) - 1)
+    exec_pos = np.minimum(sig_pos + params.exec_lag, len(daily) - 1)
+    if params.momentum_basis == "days":
+        assets_all = [c for c in params.universe if c in daily.columns and c != cash]
+        mom = momentum_days(daily, assets_all, sig_pos, dates, params)
+    else:
+        mom = momentum_table(monthly, params)
+    regime = regime_daily(daily, sig_pos, dates, params) if params.regime_mode == "sma_day" \
+        else regime_table(monthly, params)
+    off_days = frozenset()
+    if params.use_regime and params.regime_mode == "sma_day":
+        sd = daily[params.regime_symbol]
+        smad = sd.rolling(params.sma_days, min_periods=params.sma_days).mean()
+        off_days = frozenset(sd.index[(sd <= smad) & smad.notna()])
     assets = list(mom["score"].columns)
     rets = monthly.pct_change()
     c_rate = params.cost_bps / 10_000 + params.slippage_pct / 100
-    dates = monthly.index
     N = params.top_n
 
-    def row_at(t):
-        return daily.loc[:t].iloc[-1]
+    def ex_row(i):
+        return daily.iloc[exec_pos[i]]
 
     units: dict = {}
     peak: dict = {}
     ref: dict = {}
-    cash_units = 1.0 / float(row_at(dates[0])[cash])
+    cash_units = 1.0 / float(ex_row(0)[cash])
     rows, wrows = [], []
     live_info = None
     for i, t in enumerate(dates):
         last = i == len(dates) - 1
-        pt = row_at(t)
+        pt = ex_row(i)
         score_row = mom["score"].loc[t]
         warm = score_row.notna().sum() == 0
         has_regime = not pd.isna(regime.loc[t, "index"])
@@ -217,7 +262,6 @@ def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = F
             rank = {s: k + 1 for k, s in enumerate(ranked.index)}
             reset = t.month in params.reset_months
             cur = _weights(units, cash_units, pt, cash, nav_pre)
-            # Hold band: a position stays while it ranks inside the top hold_rank; regime OFF exits everything
             kept = [s for s in units if regime_on and rank.get(s, np.inf) <= params.hold_rank]
             frac = {s: (1.0 / N if reset else cur[s]) for s in kept}
             if regime_on:
@@ -246,8 +290,8 @@ def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = F
         if last:
             if live:
                 live_info = {"decision_date": t, "decided": decided, "target": wt_target}
-                days = daily.index[daily.index > t]
-                cash_units, _, _, notes = _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash)
+                days = daily.index[exec_pos[i] + 1:]
+                cash_units, _, _, notes = _run_path(units, peak, ref, cash_units, days, daily, params, c_rate, cash, off_days)
                 last_row = daily.iloc[-1]
                 nav_last = _mark(units, cash_units, last_row, cash)
                 live_info.update(stops=notes, last_date=daily.index[-1],
@@ -255,10 +299,10 @@ def _simulate(prices_daily: pd.DataFrame, params: StrategyParams, live: bool = F
             break
         nxt = dates[i + 1]
         held_after = [s for s in assets if s in units]
-        days = daily.index[(daily.index > t) & (daily.index <= nxt)]
+        days = daily.index[exec_pos[i] + 1: exec_pos[i + 1] + 1]
         cash_units, stop_cost, stop_sales, notes = _run_path(units, peak, ref, cash_units, days, daily, params,
-                                                             c_rate, cash)
-        nav_end = _mark(units, cash_units, row_at(nxt), cash)
+                                                             c_rate, cash, off_days)
+        nav_end = _mark(units, cash_units, ex_row(i + 1), cash)
         cost_ccy = nav_pre * dec_cost + stop_cost
         net = nav_end / nav_pre - 1
         cost = cost_ccy / nav_pre

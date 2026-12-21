@@ -186,3 +186,44 @@ def test_slippage_lowers_every_month_with_trades():
     # Drift and stops mean slippage can change which names are held, so judge the whole path, not each month
     assert (1 + rb["net"]).prod() < (1 + ra["net"]).prod()
     assert rb["cost"].sum() > ra["cost"].sum()
+
+
+def _replica_cfg(**over):
+    import ui_state
+    return dict(ui_state.DEFAULT_CFG, **{**ui_state.QUANT_PRESET, **over})
+
+
+def test_replica_preset_runs_and_uses_locked_mechanics():
+    import ui_state
+    p = ui_state.params_from(_replica_cfg())
+    assert p.momentum_basis == "days" and p.regime_mode == "sma_day" and p.exec_lag == 1
+    assert p.use_trail_stop is False and p.use_month_stop is False
+    assert p.min_ret_12m < -0.5 and p.reset_months == tuple(range(1, 13)) and p.hold_rank == p.top_n
+    bt = engine.backtest(engine.synthetic_prices(start="2019-01-01", end="2026-12-18"), p)
+    assert len(bt["result"]) > 0 and bt["result"]["n_holdings"].max() <= 2
+
+
+def test_daily_regime_exit_sells_everything_when_index_below_sma():
+    import ui_state
+    px = engine.synthetic_prices(start="2019-01-01", end="2026-12-18")
+    p = ui_state.params_from(_replica_cfg(slip_on=False))
+    bt = engine.backtest(px, p)
+    notes = " ".join(bt["result"]["stops"].astype(str))
+    assert "regime off" in notes
+
+
+def test_slippage_toggle_lowers_return_on_your_rules():
+    import ui_state
+    from config import REPLICA_ONLY, UNIVERSE
+    px = engine.synthetic_prices(start="2019-01-01", end="2026-12-18")
+    uni = [u[0] for u in UNIVERSE if u[0] not in REPLICA_ONLY]
+    base = dict(ui_state.DEFAULT_CFG, universe=uni)
+    on = engine.backtest(px, ui_state.params_from(dict(base, slip_on=True)))["result"]["net"]
+    off = engine.backtest(px, ui_state.params_from(dict(base, slip_on=False)))["result"]["net"]
+    assert (1 + on).prod() < (1 + off).prod()
+
+
+def test_your_rules_default_universe_excludes_bank_etfs():
+    import ui_state
+    from config import REPLICA_ONLY
+    assert not (set(ui_state.DEFAULT_CFG["universe"]) & REPLICA_ONLY)

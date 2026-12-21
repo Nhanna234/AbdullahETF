@@ -9,7 +9,7 @@ import streamlit as st
 import analytics as an
 import engine
 from config import CASH_SYMBOL, REGIME_INDEX, UNIVERSE
-from ui_state import cfg, run_cached
+from ui_state import cfg, run_cached, effective
 from ui_theme import header, kpi, num, pct
 
 
@@ -133,7 +133,8 @@ def render():
                 f"&nbsp;·&nbsp; {len(res)} monthly decisions &nbsp;·&nbsp; "
                 f"data to {prices.index.max():%d %b %Y}</div>", unsafe_allow_html=True)
     if c["use_regime"] and (first_dec - pd.Timestamp(c["start"])).days > 45:
-        reg_name = REGIME_INDEX["name"]
+        _e = effective(c)
+        reg_name = _e["regime_symbol"] if _e["regime_mode"] == "sma_day" else REGIME_INDEX["name"]
         reg_first = prices[reg_name].first_valid_index() if reg_name in prices.columns else None
         reg_txt = f"{reg_first:%b %Y}" if reg_first is not None else "an unknown date"
         st.warning(f"Results begin {first_dec:%b %Y}, not {c['start']:%b %Y}. The Nifty 500 regime series has no "
