@@ -9,7 +9,7 @@ st.set_page_config(page_title="ETF Momentum Lab", page_icon="📈", layout="wide
 
 import engine  # noqa: E402
 
-BUILD = "2026-12-21 build E"
+BUILD = "2026-12-26 build F (sector rotation)"
 REQUIRED = ["backtest", "live_signal", "trade_log", "trade_summary", "trade_by_etf", "yearly_returns",
             "completed_month_end", "rebalance_orders", "StrategyParams"]
 missing = [name for name in REQUIRED if not hasattr(engine, name)]
@@ -22,6 +22,7 @@ if missing:
 import ui_backtest  # noqa: E402
 import ui_present  # noqa: E402
 import ui_rules  # noqa: E402
+import ui_sector  # noqa: E402
 import ui_settings  # noqa: E402
 from ui_theme import inject  # noqa: E402
 
@@ -40,6 +41,7 @@ nav = st.navigation(
         "Workspace": [
             st.Page(ui_present.render, title="Present holdings", icon="💼", url_path="present", default=True),
             st.Page(ui_backtest.render, title="Backtest", icon="📊", url_path="backtest"),
+            st.Page(ui_sector.render, title="Sector rotation", icon="🔄", url_path="sector-rotation"),
             st.Page(ui_rules.render, title="Rules", icon="📖", url_path="rules"),
         ],
         "Configuration": [

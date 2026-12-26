@@ -7,6 +7,8 @@ A Streamlit app to backtest, analyse and run a monthly momentum rotation across 
 |---|---|
 | `app.py` | Entry point: sidebar navigation (Present holdings, Backtest, Rules, Strategy settings) |
 | `ui_present.py` | Present holdings: target portfolio, entry prices, P&L since entry, pending orders |
+| `ui_sector.py` | Sector rotation page (Varsity video strategy): its own settings, backtest, sensitivity, this month's pick |
+| `sector_rotation.py` | Sector rotation logic (separate from your ETF rules) |
 | `ui_backtest.py` | Backtest: performance, heat map, yearly vs Nifty 50, ETF contribution, trades, risk analytics, log |
 | `ui_settings.py` | Strategy settings: data source, dates, universe, weights, regime, costs, capital |
 | `ui_rules.py` | Rules page: the full specification and open decisions |
@@ -15,6 +17,7 @@ A Streamlit app to backtest, analyse and run a monthly momentum rotation across 
 | `engine.py` | Strategy logic: signals, regime filter, backtest, trades, order sizing |
 | `analytics.py` | Risk and performance metrics and charts |
 | `config.py` | Universe, Yahoo tickers and default parameters |
+| `tests/test_sector.py` | Checks for the sector rotation (no look-ahead, gold rule, quarterly calendar, costs, tax) |
 | `tests/test_engine.py` | Automated checks (no look-ahead, equal weight, regime, gate, costs) |
 | `.streamlit/config.toml` | Light theme |
 
